@@ -120,6 +120,10 @@ export interface StepDef<I = unknown, O = unknown> {
   readonly outputsSchema: ZodType<O>;
   readonly effects?: (i: I) => EffectDecl[];
   readonly requires?: string[];
+  /** How many times to retry a failing run (default 0 = no retry). */
+  readonly retries?: number;
+  /** Per-run timeout in seconds (0/none = no engine cap; the runner/backend still bounds it). */
+  readonly timeoutSec?: number;
   readonly run: (ctx: StepContext, i: I) => Promise<O | { outputs: O; effects: Effect[] }>;
 }
 
@@ -129,6 +133,8 @@ export function defineStep<I, O>(spec: {
   outputs: ZodType<O>;
   effects?: (i: I) => EffectDecl[];
   requires?: string[];
+  retries?: number;
+  timeoutSec?: number;
   run: (ctx: StepContext, i: I) => Promise<O | { outputs: O; effects: Effect[] }>;
 }): StepDef<I, O> {
   const def = ((inputs: I): StepInstance<I, O> => {
@@ -152,6 +158,8 @@ export function defineStep<I, O>(spec: {
   (def as { outputsSchema: ZodType<O> }).outputsSchema = spec.outputs;
   if (spec.effects) (def as { effects?: (i: I) => EffectDecl[] }).effects = spec.effects;
   if (spec.requires) (def as { requires?: string[] }).requires = spec.requires;
+  if (spec.retries) (def as { retries?: number }).retries = spec.retries;
+  if (spec.timeoutSec) (def as { timeoutSec?: number }).timeoutSec = spec.timeoutSec;
   (def as { run: (ctx: StepContext, i: I) => Promise<unknown> }).run = spec.run;
   return def;
 }

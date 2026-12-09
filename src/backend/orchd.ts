@@ -50,6 +50,8 @@ export class OrchdBackend implements Backend {
     if (have) return have;
     const c = await this.spawn(guest.os || this.opts.spawnTarget);
     await this.waitReady(c.jobname);
+    // FAIL FAST: verify every capability this phase's steps declare, BEFORE running anything.
+    await this.ensureCaps(c, guest, phase);
     if (this.opts.upload && Object.keys(this.opts.upload).length) {
       await this.put(c.jobname, this.opts.upload);
     }
@@ -107,7 +109,7 @@ export class OrchdBackend implements Backend {
   async runStep(guest: GuestSpec, phase: Phase, step: StepInstance, resolvedInputs: unknown, _ctx: StepContext): Promise<StepRun | void> {
     const key = `${guest.name}|${phase}`;
     const child = await this.childFor(key, guest, phase);
-    const caps = await this.probe(child.jobname);
+    const caps = await this.factsOf(child);
     const ctx = this.makeContext(child.jobname, step, caps);
     // Run the step with RESOLVED inputs; a step returns plain outputs or { outputs, effects }.
     const r = await step.def.run(ctx, resolvedInputs as never);
@@ -118,21 +120,57 @@ export class OrchdBackend implements Backend {
     return { outputs: r as unknown };
   }
 
+  private factsCache = new Map<string, RunnerFacts>();
+  private async factsOf(child: Child): Promise<RunnerFacts> {
+    const c = this.factsCache.get(child.jobname);
+    if (c) return c;
+    const f = await this.probe(child.jobname);
+    this.factsCache.set(child.jobname, f);
+    return f;
+  }
+
   private async probe(jobname: string): Promise<RunnerFacts> {
-    try {
-      const r = await fetch(this.url("/probe", { jobname }));
-      const j = (await r.json()) as Record<string, unknown>;
-      return {
-        os: String(j.os ?? "linux"),
-        arch: String(j.arch ?? "amd64"),
-        caps: {
-          python: !!j.python, node: !!j.node, docker: !!j.docker, bash: !!j.bash,
-          kvm: j.kvm !== undefined ? !!j.kvm : true, oci: true,
-        },
-      };
-    } catch {
-      return { os: "linux", arch: "amd64", caps: {} };
+    const r = await fetch(this.url("/probe", { jobname }));
+    const j = (await r.json()) as Record<string, unknown>;
+    if (j.error) throw new Error(`probe ${jobname}: ${String(j.error)}`);
+    return {
+      os: String(j.os ?? "linux"),
+      arch: String(j.arch ?? "amd64"),
+      caps: {
+        python: !!j.python,
+        node: !!j.node,
+        docker: !!j.docker,
+        bash: !!j.bash,
+        pwsh: !!j.pwsh || !!j.powershell,
+        kvm: j.kvm !== undefined ? !!j.kvm : true,
+        oci: true,
+        git: true,
+        gh: true, // gh is on every GitHub runner; a check would cost a round-trip
+      },
+    };
+  }
+
+  /** Verify a child MEETS the requirements of a phase's steps; throw a precise message if not. */
+  private async ensureCaps(child: Child, guest: GuestSpec, phase: Phase): Promise<RunnerFacts> {
+    const facts = await this.factsOf(child);
+    const need = new Set<string>();
+    for (const s of guest[phase]) {
+      for (const r of s.def.requires ?? []) need.add(r);
+      if (s.type === "docker") need.add("docker");
+      if (s.type === "script" || s.type === "script") need.add("bash");
     }
+    const missing: string[] = [];
+    for (const r of need) {
+      const ok = (facts.caps as Record<string, boolean>)[r];
+      if (ok === false) missing.push(r);
+    }
+    if (missing.length) {
+      throw new Error(
+        `runner ${facts.os}/${facts.arch} lacks required capability: ${missing.join(", ")} ` +
+          `(task ${guest.name}/${phase} needs ${[...need].join(",")})`,
+      );
+    }
+    return facts;
   }
 
   /** Build a StepContext whose capabilities run through /run on THIS child. */
@@ -255,6 +293,26 @@ export class OrchdBackend implements Backend {
   }
 
   /** Finish every child (a step failed or the plan ended). */
+  /** Pull a task's declared `download` paths from its runner into ./artifacts/<task>/. */
+  async afterTask(guest: GuestSpec): Promise<string[]> {
+    if (!guest.download?.length) return [];
+    const child = this.children.get(`${guest.name}|build`) ?? this.children.get(`${guest.name}|smoke`);
+    if (!child) return [];
+    const out: string[] = [];
+    for (const remote of guest.download) {
+      const dir = joinPath(process.cwd(), "artifacts", guest.name);
+      const r = await fetch(this.url("/get", { jobname: child.jobname, path: remote }));
+      if (!r.ok) continue;
+      const buf = Buffer.from(await r.arrayBuffer());
+      const { mkdir, writeFile } = await import("node:fs/promises");
+      await mkdir(dir, { recursive: true });
+      const local = joinPath(dir, remote.split("/").pop() ?? "artifact");
+      await writeFile(local, buf);
+      out.push(local);
+    }
+    return out;
+  }
+
   async finishAll(): Promise<void> {
     for (const c of this.children.values()) {
       try {

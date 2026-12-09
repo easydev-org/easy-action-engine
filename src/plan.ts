@@ -22,6 +22,10 @@ export interface GuestSpec {
   os: string; // runner label for this guest (default ubuntu-latest)
   build: StepInstance[];
   smoke: StepInstance[];
+  /** Run this task N times in PARALLEL (each on its own runner) — flakiness/matrix checks. */
+  repeat?: number;
+  /** Paths on the runner to pull back to the orchestrator when this task ends (small files). */
+  download?: string[];
   /** TASK-level condition: the WHOLE guest runs only when this holds at runtime. It may reference
    *  another guest's step output (e.g. a `git.changed` result); the engine then orders this guest
    *  AFTER the producer. A false condition skips the entire task (no runner is spent on it). */
@@ -84,6 +88,18 @@ export class GuestBuilder {
    *  skips the task entirely — no runner is spawned for it. */
   when(cond: Condition): this {
     this._guest.when = cond;
+    return this;
+  }
+
+  /** Run this task N times in parallel (each its own runner). `ok` requires ALL copies. */
+  repeat(n: number): this {
+    this._guest.repeat = Math.max(1, Math.floor(n));
+    return this;
+  }
+
+  /** Pull these runner paths back to the orchestrator (e.g. "./out/report.xml") after the task. */
+  download(...paths: string[]): this {
+    this._guest.download = [...(this._guest.download ?? []), ...paths];
     return this;
   }
 

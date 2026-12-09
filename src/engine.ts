@@ -101,6 +101,8 @@ export interface StepRun {
 
 export interface Backend {
   runStep(guest: GuestSpec, phase: Phase, step: StepInstance, resolvedInputs: unknown, ctx: StepContext): Promise<StepRun | void>;
+  /** Optional: pull a task's declared `download` paths back after it finishes. Returns local paths. */
+  afterTask?(guest: GuestSpec): Promise<string[]>;
 }
 
 export interface RunSummary {
@@ -108,6 +110,7 @@ export interface RunSummary {
   effects: { guest: string; phase: Phase; step: string; effect: string }[];
   skipped: { guest: string; phase: Phase; step: string }[];
   skippedTasks: string[];
+  downloads: string[];
 }
 
 function resolveInputs(value: unknown, outputs: Map<string, unknown>): unknown {
@@ -242,48 +245,81 @@ export async function execute(p: Plan, backend: Backend, opts: { targets?: strin
   const effects: RunSummary["effects"] = [];
   const skipped: RunSummary["skipped"] = [];
   const skippedTasks: string[] = [];
+  const downloads: string[] = [];
   const outputs = new Map<string, unknown>();
   const done = new Map<string, boolean>();
   let ok = true;
 
-  async function runGuest(g: GuestSpec): Promise<void> {
+  async function runGuest(g: GuestSpec, copy = 1): Promise<boolean> {
+    const gname = copy > 1 ? `${g.name}#${copy}` : g.name;
     if (!(await evalCondition(g.when, outputs))) {
       rootLog.step(`task ${g.name} — condition false, skipped`);
       skippedTasks.push(g.name);
       done.set(g.name, true);
-      return;
+      return true;
     }
     let guestOk = true;
+    // A shallow clone with a distinct name so the backend gives THIS copy its own runner.
+    const gc: GuestSpec = { ...g, name: gname };
     for (const phase of ["build", "smoke"] as Phase[]) {
-      if (g[phase].length === 0) continue;
-      rootLog.step(`task ${g.name} ▸ ${phase}`);
+      if (gc[phase].length === 0) continue;
+      rootLog.step(`task ${gname} ▸ ${phase}`);
       const stepLog = makeLogger("    ");
-      for (const s of g[phase]) {
+      for (const s of gc[phase]) {
         const ctx = makeDryContext(stepLog);
-        try {
-          const resolved = resolveInputs(s.inputs, outputs);
-          const res = await backend.runStep(g, phase, s, resolved, ctx);
-          if (res?.outputs !== undefined) outputs.set(s.id, res.outputs);
-          for (const e of res?.effects ?? []) effects.push({ guest: g.name, phase, step: s.type, effect: e.kind });
-        } catch (err) {
-          guestOk = false;
-          ok = false;
-          stepLog.line(`✗ ${s.type}: ${(err as Error).message}`);
+        const resolved = resolveInputs(s.inputs, outputs);
+        const tries = (s.def.retries ?? 0) + 1;
+        let attempt = 0;
+        for (;;) {
+          attempt++;
+          try {
+            const res = await runWithTimeout(backend.runStep(gc, phase, s, resolved, ctx), s.def.timeoutSec);
+            if (res?.outputs !== undefined) outputs.set(s.id, res.outputs);
+            for (const e of res?.effects ?? []) effects.push({ guest: gname, phase, step: s.type, effect: e.kind });
+            break;
+          } catch (err) {
+            if (attempt < tries) {
+              stepLog.line(`↻ ${s.type} failed (attempt ${attempt}/${tries}): ${(err as Error).message}; retrying`);
+              await sleep(Math.min(2000 * attempt, 10000));
+              continue;
+            }
+            guestOk = false;
+            ok = false;
+            stepLog.line(`✗ ${s.type}: ${(err as Error).message}`);
+            break;
+          }
         }
       }
     }
+    if (guestOk && gc.download?.length && backend.afterTask) {
+      try {
+        for (const p of await backend.afterTask(gc)) downloads.push(p);
+      } catch (e) {
+        rootLog.step(`task ${g.name} — download failed: ${(e as Error).message}`);
+      }
+    }
     done.set(g.name, guestOk);
+    return guestOk;
   }
 
   const pending = new Set(guests.map((g) => g.name));
-  const running = new Map<string, Promise<void>>();
+  const running = new Map<string, Promise<unknown>>();
   const byName = new Map(guests.map((g) => [g.name, g]));
   while (pending.size || running.size) {
     for (const name of [...pending]) {
       const g = byName.get(name)!;
       if ([...guestDeps(g, guests)].every((d) => done.has(d))) {
         pending.delete(name);
-        running.set(name, runGuest(g).finally(() => running.delete(name)));
+        const copies = Math.max(1, g.repeat ?? 1);
+        if (copies === 1) {
+          running.set(name, runGuest(g).finally(() => running.delete(name)));
+        } else {
+          // repeat>1: N copies in parallel, each its own runner; `done` requires ALL to succeed.
+          const p = Promise.all(Array.from({ length: copies }, (_, i) => runGuest(g, i + 1))).then((rs) => {
+            if (rs.some((r) => !r)) ok = false;
+          });
+          running.set(name, p.finally(() => running.delete(name)));
+        }
       }
     }
     if (running.size === 0) {
@@ -295,7 +331,29 @@ export async function execute(p: Plan, backend: Backend, opts: { targets?: strin
     }
     await Promise.race(running.values());
   }
-  return { ok, effects, skipped, skippedTasks };
+  return { ok, effects, skipped, skippedTasks, downloads };
+}
+
+function sleep(ms: number): Promise<void> {
+  return new Promise((r) => setTimeout(r, ms));
+}
+
+/** Await a promise, rejecting if it takes longer than `secs` (secs<=0/undefined = no cap). */
+function runWithTimeout<T>(p: Promise<T>, secs: number | undefined): Promise<T> {
+  if (!secs || secs <= 0) return p;
+  return new Promise<T>((resolve, reject) => {
+    const t = setTimeout(() => reject(new Error(`timed out after ${secs}s`)), secs * 1000);
+    p.then(
+      (v) => {
+        clearTimeout(t);
+        resolve(v);
+      },
+      (e) => {
+        clearTimeout(t);
+        reject(e);
+      },
+    );
+  });
 }
 
 function makeDryContext(log: StepLogger): StepContext {
