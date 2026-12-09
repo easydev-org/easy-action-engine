@@ -57,31 +57,54 @@ process/network — so it stays portable and, later, sandboxable.
 
 ## Reuse a step from ANOTHER repo — like `uses: owner/repo@ref`
 
-A step is just a file in a git repo. Any repo can define it and any OTHER repo can consume it by ref —
-the equivalent of a GitHub Action's `uses:`:
+A step is just a file in a git repo. **One repo defines it, another consumes it by ref** — the equivalent
+of a GitHub Action's `uses:`. This is verified end-to-end by three real repos:
+
+| role | repo | what it holds |
+|---|---|---|
+| **A — define** | [`eae-example-steps`](https://github.com/easydev-org/eae-example-steps) | `steps/greet.ts`, tagged `v1` |
+| **B — engine** | [`easy-action-engine`](https://github.com/easydev-org/easy-action-engine) (this repo) | `usesStep()` + the `uses.test.ts` e2e that loads A live |
+| **C — consume** | [`eae-demo-consumer`](https://github.com/easydev-org/eae-demo-consumer) | only `ci.ts` + a workflow; runs A's step on a real runner |
 
 ```ts
-// repo A: easydev-org/my-steps  (steps/greet.ts — imports ONLY from the engine package)
+// repo A: steps/greet.ts — imports ONLY from the engine package
 import { defineStep, z } from "easy-action-engine";
-export default defineStep({ type: "myco.greet", inputs: z.object({ who: z.string() }), /* … */ });
+export default defineStep({
+  type: "example.greet",
+  inputs: z.object({ who: z.string(), outFile: z.string().optional() }),
+  outputs: z.object({ greeting: z.string() }),
+  async run(ctx, i) {
+    const greeting = `Hello, ${i.who}!`;
+    if (i.outFile) await ctx.fs.write(i.outFile, greeting + "\n");
+    return { greeting };
+  },
+});
 ```
 
 ```ts
 // repo C: ci.ts — consumes repo A's step by ref (tag / branch / sha); `:path` defaults to action.ts
-import { plan, usesStep } from "easy-action-engine";
+import { plan, core, usesStep, runIfOrchestrated } from "easy-action-engine";
+const GREET = "easydev-org/eae-example-steps@v1:steps/greet.ts";
 
-export default plan("demo")
-  .guest("a", "ubuntu-26.04").build()
-    .step(await usesStep("easydev-org/my-steps@v1:steps/greet.ts", { who: "engine" }));
+const p = plan("demo")
+  .guest("demo", "ubuntu-26.04").build()
+    .step(core.sh({ run: "echo hi from the consumer" }))
+    .step(await usesStep(GREET, { who: "consumer", outFile: "greeting.txt" }))  // ← defined elsewhere
+    .step(core.assert({ run: "test -s greeting.txt" }));
+
+export default p;
+await runIfOrchestrated(p);
 ```
 
+`eae-demo-consumer` runs this on real GitHub Actions; the log shows
+`✓ Hello, eae-demo-consumer! (from eae-example-steps)` from the cross-repo step, then `greeting.txt` proven.
+
+How it works:
 - `uses("owner/repo@ref[:path]")` fetches the file over raw.githubusercontent.com at that ref, caches it
   under `.eae/steps/<hash>/`, and imports it — inputs are validated by the step's own zod schema.
-- It works because the step imports `{ defineStep, z } from "easy-action-engine"`, which the consumer
-  repo already depends on.
+- The step imports `{ defineStep, z } from "easy-action-engine"` (the consumer repo already depends on it),
+  so it compiles and runs anywhere with no extra setup. `z` is exported from the main entry for this.
 - `useFile(spec, "scripts/run.sh")` resolves an auxiliary file the step ships, for upload to the runner.
-- See [`easydev-org/eae-example-steps`](https://github.com/easydev-org/eae-example-steps) for a real,
-  tagged, cross-repo step that the e2e suite loads live.
 
 ## Built-in steps (namespaced)
 
@@ -124,13 +147,13 @@ A step whose tool is absent on the runner is **SKIP**ped. Steps that **mutate th
 
 ## Status
 
-Working today: `plan`/`check`/`run`, **32 built-in steps** (above), user plugins by file, typed `defineStep`,
-declared effects + conflict detection + platform/capability probing, dry-run, the orchd REST backend (real
-runners) and the local backend, artifact store, per-step e2e tests run on `ubuntu-26.04` + `ubuntu-26.04-arm`.
-`ci.ts` is this repo's own plan.
+Working today: `plan`/`check`/`run`, **32 built-in steps** (above), user plugins by file, **cross-repo step
+reuse via `uses()`/`usesStep()`** (like `uses:`), typed `defineStep`, declared effects + conflict detection
++ platform/capability probing, dry-run, the orchd REST backend (real runners) and the local backend,
+artifact store, per-step e2e tests run on `ubuntu-26.04` + `ubuntu-26.04-arm`. `ci.ts` is this repo's own plan.
 
-Not exercised on hosted CI: `android.gradle` (deferred) and `qemu.boot` (needs `/dev/kvm` + the external
-`easy-hypervisor` binary, absent on hosted runners). Everything else runs for real on real runners.
+Not exercised on hosted CI: `android.gradle` (deferred by request). `qemu.boot` boots a real kernel under
+KVM on the runner (it `chmod 666 /dev/kvm` first); everything else runs for real on real runners.
 
 ## CLI
 
