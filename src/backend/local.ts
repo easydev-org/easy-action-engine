@@ -12,6 +12,7 @@ import type { StepContext, ShResult, RunnerFacts } from "../context.ts";
 import { makeLogger } from "../logger.ts";
 import { Registry, parseRef } from "../oci.ts";
 import { mkdir, readFile, writeFile, stat, readdir } from "node:fs/promises";
+import { existsSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, dirname } from "node:path";
 
@@ -51,7 +52,8 @@ export class LocalBackend implements Backend {
         python: which("python3") || which("python"),
         node: which("node"),
         docker: which("docker"),
-        kvm: which("qemu-system-x86_64"),
+        // kvm = the kernel exposes /dev/kvm AND qemu is installed (both needed to boot under KVM).
+        kvm: existsSync("/dev/kvm") && (which("qemu-system-x86_64") || which("qemu-system-aarch64")),
         git: which("git"),
         gh: which("gh"),
         buf: which("buf"),
@@ -65,6 +67,10 @@ export class LocalBackend implements Backend {
         oci: true,
       },
     };
+  }
+
+  async probeCaps(_guest: GuestSpec): Promise<RunnerFacts> {
+    return this.facts;
   }
 
   async runStep(guest: GuestSpec, phase: Phase, step: StepInstance, resolvedInputs: unknown, _ctx: StepContext): Promise<StepRun | void> {

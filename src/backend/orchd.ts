@@ -66,7 +66,7 @@ export class OrchdBackend implements Backend {
     }
   }
 
-  private async childFor(key: string, guest: GuestSpec, phase: Phase): Promise<Child> {
+  private async childFor(key: string, guest: GuestSpec, phase: Phase, strict = true): Promise<Child> {
     const have = this.children.get(key);
     if (have) return have;
     const os = guest.os || this.opts.spawnTarget;
@@ -84,13 +84,14 @@ export class OrchdBackend implements Backend {
     }
     const c = await this.spawn(os);
     await this.waitReady(c.jobname);
-    // FAIL FAST: verify every capability this phase's steps declare, BEFORE running anything.
-    await this.ensureCaps(c, guest, phase);
     if (this.opts.upload && Object.keys(this.opts.upload).length) {
       await this.put(c.jobname, this.opts.upload);
     }
     this.children.set(key, c);
     this.used.add(c.jobname);
+    // FAIL FAST: verify every capability this phase's steps declare, BEFORE running anything. The
+    // engine's probeCaps() passes strict=false so it can READ the facts and decide to SKIP (not throw).
+    if (strict) await this.ensureCaps(c, guest, phase);
     return c;
   }
 
@@ -141,6 +142,16 @@ export class OrchdBackend implements Backend {
 
   // ---- Backend ----
 
+  /** Engine pre-flight: make sure a child for this guest exists (spawn/reuse), then return its facts.
+   *  The engine uses this to SKIP a task whose required caps are missing before any step runs. */
+  async probeCaps(guest: GuestSpec): Promise<RunnerFacts> {
+    // Use the build phase's child (or smoke if build is empty) — the same one runStep will use.
+    const phase: Phase = guest.build.length ? "build" : "smoke";
+    const key = `${guest.name}|${phase}`;
+    const child = await this.childFor(key, guest, phase, false); // strict=false: read facts, don't throw
+    return this.factsOf(child);
+  }
+
   async runStep(guest: GuestSpec, phase: Phase, step: StepInstance, resolvedInputs: unknown, _ctx: StepContext): Promise<StepRun | void> {
     const key = `${guest.name}|${phase}`;
     const child = await this.childFor(key, guest, phase);
@@ -176,7 +187,7 @@ export class OrchdBackend implements Backend {
         node: !!j.node,
         docker: !!j.docker,
         bash: !!j.bash,
-        kvm: j.kvm !== undefined ? !!j.kvm : true,
+        kvm: !!j.kvm, // probe reports /dev/kvm existence; undefined => not exposed
         oci: true,
         git: true,
         gh: true, // gh is on every GitHub runner; a check would cost a round-trip

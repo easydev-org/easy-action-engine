@@ -12,7 +12,7 @@ import type { StepInstance, Ref, Condition } from "./step.ts";
 import { isRef, collectRefs } from "./step.ts";
 import { effectKey, describeEffect } from "./effects.ts";
 import type { EffectDecl } from "./effects.ts";
-import type { StepContext } from "./context.ts";
+import type { StepContext, RunnerFacts } from "./context.ts";
 import type { StepLogger } from "./log.ts";
 import { makeLogger } from "./logger.ts";
 
@@ -130,6 +130,10 @@ export interface StepRun {
 
 export interface Backend {
   runStep(guest: GuestSpec, phase: Phase, step: StepInstance, resolvedInputs: unknown, ctx: StepContext): Promise<StepRun | void>;
+  /** Pre-flight: probe the target's capabilities for this task (spawns/reuses a runner as needed).
+   *  The engine uses this BEFORE running steps to SKIP a task whose required caps (kvm, docker, …) are
+   *  missing — a "condition not met", not a failure. Optional: a backend that cannot probe omits it. */
+  probeCaps?(guest: GuestSpec): Promise<RunnerFacts>;
   /** Optional: pull a task's declared `download` paths back after it finishes. Returns local paths. */
   afterTask?(guest: GuestSpec): Promise<string[]>;
   /** Optional: a task finished (ok or not). The backend decides to finish, release to the idle pool,
@@ -289,6 +293,33 @@ export async function execute(p: Plan, backend: Backend, opts: { targets?: strin
       skippedTasks.push(g.name);
       done.set(g.name, true);
       return true;
+    }
+    // CAPABILITY PRE-CHECK (engine layer): if the target lacks a cap the task's steps require (kvm, docker,
+    // python, …), the whole task is "condition not met" and is SKIPPED — no step runs, not a failure.
+    // This is the same idea as probing for python/node: a task that cannot possibly run is skipped.
+    if (backend.probeCaps) {
+      const need = new Set<string>();
+      for (const phase of ["build", "smoke"] as Phase[]) {
+        for (const s of g[phase]) for (const r of s.def.requires ?? []) need.add(r);
+      }
+      if (need.size) {
+        let facts: RunnerFacts;
+        try {
+          facts = await backend.probeCaps(g);
+        } catch (e) {
+          rootLog.step(`task ${g.name} — capability probe failed: ${(e as Error).message}; skipped`);
+          skippedTasks.push(g.name);
+          done.set(g.name, true);
+          return true;
+        }
+        const missing = [...need].filter((r) => facts.caps[r] === false);
+        if (missing.length) {
+          rootLog.step(`task ${g.name} — condition not met: runner lacks ${missing.join(", ")}; skipped`);
+          skippedTasks.push(g.name);
+          done.set(g.name, true);
+          return true;
+        }
+      }
     }
     let guestOk = true;
     // A shallow clone with a distinct name so the backend gives THIS copy its own runner.

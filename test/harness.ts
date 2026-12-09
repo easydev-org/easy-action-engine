@@ -35,6 +35,22 @@ const guest: GuestSpec = { name: "e2e", os: "linux", build: [], smoke: [] };
 export async function runStep(def: StepDef, inputs: unknown): Promise<Result> {
   const t0 = Date.now();
   const inst = def(inputs as never) as StepInstance;
+  // Engine-style capability pre-check (same as execute()): a step whose required caps (kvm, docker, …)
+  // are absent on this host is SKIPPED — a "condition not met", not a failure.
+  try {
+    const facts = await backend.probeCaps!(guest);
+    const plat = facts.os;
+    const want = def.platforms ?? ["linux"];
+    if (!want.includes(plat as never)) {
+      return { status: "skip", ms: Date.now() - t0, error: `runs only on ${want.join("/")}; host is ${plat}` };
+    }
+    const missing = (def.requires ?? []).filter((r) => facts.caps[r] === false);
+    if (missing.length) {
+      return { status: "skip", ms: Date.now() - t0, error: `host lacks ${missing.join(", ")}` };
+    }
+  } catch {
+    /* fall through to the normal run below */
+  }
   try {
     const res = await backend.runStep(guest, "build", inst, inst.inputs, {} as StepContext);
     return { status: "pass", ms: Date.now() - t0, outputs: res?.outputs };
