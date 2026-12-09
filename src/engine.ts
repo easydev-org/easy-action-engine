@@ -2,7 +2,7 @@
 // A step instance carries its definition and its zod-validated inputs, so static validation can read
 // the DECLARED effects directly (no guessing).
 
-import type { Plan, Phase } from "./plan.ts";
+import type { Plan, Phase, GuestSpec } from "./plan.ts";
 import type { StepInstance } from "./step.ts";
 import { effectKey, describeEffect } from "./effects.ts";
 import type { EffectDecl } from "./effects.ts";
@@ -69,7 +69,7 @@ export function printPlan(p: Plan, out = process.stdout): void {
 }
 
 export interface Backend {
-  runStep(guest: string, phase: Phase, step: StepInstance, ctx: StepContext): Promise<unknown>;
+  runStep(guest: GuestSpec, phase: Phase, step: StepInstance, ctx: StepContext): Promise<unknown>;
 }
 
 export interface RunSummary {
@@ -94,7 +94,7 @@ export async function execute(p: Plan, backend: Backend, opts: { targets?: strin
         for (const s of g[phase]) {
           const ctx = makeDryContext(stepLog);
           try {
-            const res = await backend.runStep(g.name, phase, s, ctx);
+            const res = await backend.runStep(g, phase, s, ctx);
             const effs = (res as { effects?: { kind: string }[] } | undefined)?.effects ?? [];
             for (const e of effs) effects.push({ guest: g.name, phase, step: s.type, effect: e.kind });
           } catch (err) {

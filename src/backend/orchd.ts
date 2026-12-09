@@ -1,0 +1,257 @@
+// The ORCHD REST backend: place steps on real GitHub runners through the orchestrator's control API.
+//
+// orchd exposes a loopback REST API (GHA_CONTROL) that spawns child runners, uploads a workspace, runs
+// shell/argv/scripts on them over the agent, and reports a JobResult. This backend is the glue: it is
+// what turns a step's `ctx.sh/oci/fs` calls into `/run` requests and streams their output back.
+//
+// There is ONE child runner per (guest, phase): spawn lazily on first use, reuse for every step in
+// that phase, finish at the end. Steps stay thin — they only ever see `ctx`; the mapping to REST lives
+// here, so a future "run locally" backend is the same interface.
+
+import type { Backend } from "../engine.ts";
+import type { Phase, GuestSpec } from "../plan.ts";
+import type { StepInstance } from "../step.ts";
+import type { StepContext, ShResult, RunnerFacts } from "../context.ts";
+import { makeLogger } from "../logger.ts";
+import { shellQ, human } from "../util.ts";
+import { Registry, parseRef } from "../oci.ts";
+import { mkdtemp, writeFile as writeFileBytes, readFile as readFileBytes, rm as rmQuiet, unlink as unlinkQuiet } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join as joinPath } from "node:path";
+
+interface Child {
+  jobname: string;
+  run_id?: number;
+  target: string;
+}
+
+export interface OrchdOptions {
+  control: string; // GHA_CONTROL, e.g. http://127.0.0.1:45433
+  spawnTarget?: string; // runner label for children (default ubuntu-latest)
+  upload?: Record<string, string | Uint8Array>; // files to put on each child before steps (repo dir, …)
+  readyTimeoutSec?: number;
+  token?: string; // GITHUB_TOKEN forwarded to steps (oci needs it)
+}
+
+export class OrchdBackend implements Backend {
+  private children = new Map<string, Child>(); // key = guest|phase
+  private opts: Required<Pick<OrchdOptions, "control" | "spawnTarget" | "readyTimeoutSec">> & OrchdOptions;
+
+  constructor(opts: OrchdOptions) {
+    this.opts = {
+      spawnTarget: "ubuntu-latest",
+      readyTimeoutSec: 600,
+      ...opts,
+    };
+  }
+
+  private async childFor(key: string, guest: GuestSpec, phase: Phase): Promise<Child> {
+    const have = this.children.get(key);
+    if (have) return have;
+    const c = await this.spawn(guest.os || this.opts.spawnTarget);
+    await this.waitReady(c.jobname);
+    if (this.opts.upload && Object.keys(this.opts.upload).length) {
+      await this.put(c.jobname, this.opts.upload);
+    }
+    this.children.set(key, c);
+    return c;
+  }
+
+  // ---- REST helpers ----
+
+  private url(path: string, q: Record<string, string> = {}): string {
+    const u = new URL(path, this.opts.control);
+    for (const [k, v] of Object.entries(q)) u.searchParams.set(k, v);
+    return u.toString();
+  }
+
+  private async spawn(target: string): Promise<Child> {
+    const r = await fetch(this.url("/spawn", { target }), { method: "POST" });
+    if (!r.ok) throw new Error(`spawn: HTTP ${r.status} ${await r.text()}`);
+    const j = (await r.json()) as { jobname: string; run_id?: number };
+    return { jobname: j.jobname, ...(j.run_id !== undefined ? { run_id: j.run_id } : {}), target };
+  }
+
+  private async waitReady(jobname: string): Promise<void> {
+    const r = await fetch(this.url("/wait", { jobname, timeout: String(this.opts.readyTimeoutSec) }), { method: "POST" });
+    if (!r.ok) throw new Error(`wait ${jobname}: HTTP ${r.status} ${await r.text()}`);
+  }
+
+  private async put(jobname: string, files: Record<string, string | Uint8Array>): Promise<void> {
+    const enc: Record<string, string> = {};
+    for (const [p, d] of Object.entries(files)) {
+      enc[p] = typeof d === "string" ? Buffer.from(d).toString("base64") : Buffer.from(d).toString("base64");
+    }
+    const r = await fetch(this.url("/put", { jobname }), {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ files: enc }),
+    });
+    if (!r.ok) throw new Error(`put ${jobname}: HTTP ${r.status} ${await r.text()}`);
+  }
+
+  private async run(jobname: string, body: Record<string, unknown>): Promise<{ ok: boolean; exit: number; output: string[]; error?: string }> {
+    const r = await fetch(this.url("/run", { jobname }), {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify(body),
+    });
+    if (!r.ok) throw new Error(`run ${jobname}: HTTP ${r.status} ${await r.text()}`);
+    const j = (await r.json()) as { exit?: number; output?: string[]; error?: string };
+    if (j.error) return { ok: false, exit: j.exit ?? 1, output: j.output ?? [], error: j.error };
+    return { ok: (j.exit ?? 0) === 0, exit: j.exit ?? 0, output: j.output ?? [] };
+  }
+
+  // ---- Backend ----
+
+  async runStep(guest: GuestSpec, phase: Phase, step: StepInstance, _ctx: StepContext): Promise<unknown> {
+    const key = `${guest.name}|${phase}`;
+    const child = await this.childFor(key, guest, phase);
+    const caps = await this.probe(child.jobname);
+    const ctx = this.makeContext(child.jobname, step, caps);
+    // Run the step; a step may return plain outputs or { outputs, effects }.
+    return await step.def.run(ctx, step.inputs);
+  }
+
+  private async probe(jobname: string): Promise<RunnerFacts> {
+    try {
+      const r = await fetch(this.url("/probe", { jobname }));
+      const j = (await r.json()) as Record<string, unknown>;
+      return {
+        os: String(j.os ?? "linux"),
+        arch: String(j.arch ?? "amd64"),
+        caps: {
+          python: !!j.python, node: !!j.node, docker: !!j.docker, bash: !!j.bash,
+          kvm: j.kvm !== undefined ? !!j.kvm : true, oci: true,
+        },
+      };
+    } catch {
+      return { os: "linux", arch: "amd64", caps: {} };
+    }
+  }
+
+  /** Build a StepContext whose capabilities run through /run on THIS child. */
+  private makeContext(jobname: string, step: StepInstance, runner: RunnerFacts): StepContext {
+    const log = makeLogger("    ");
+    const secretNames = new Set(
+      (step.def.effects?.(step.inputs) ?? []).filter((e) => e.kind === "secret.read").map((e) => (e as { name: string }).name),
+    );
+    return {
+      log,
+      dryRun: false,
+      work: ".",
+      runner,
+      sh: (cmd, opts) => this.execShell(jobname, cmd, opts?.onLine ?? (() => {})),
+      fs: {
+        read: async (p) => Buffer.from(await this.readFile(jobname, p)),
+        write: async () => {
+          throw new Error("fs.write is not wired to /run yet (use sh)");
+        },
+        exists: async (p) => (await this.run(jobname, { shell: `test -e ${shellQ(p)}` })).ok,
+        list: async (p) => (await this.run(jobname, { shell: `ls -1 ${shellQ(p)}` })).output,
+      },
+      // oci: NATIVE TypeScript client (Registry), NOT a shell `oras`. push = pull the file from the
+      // child (GET /get) then push to the registry; pull = fetch from the registry then PUT to the child.
+      oci: {
+        push: async (src, ref, o) => {
+          log.step(`push ${src} → ${ref}`);
+          const tmp = await this.downloadToTemp(jobname, src);
+          try {
+            const reg = this.registryFor(ref);
+            const r = await reg.push(parseRef(ref), tmp, {
+              ...(src.split("/").pop() ? { title: src.split("/").pop()! } : {}),
+              ...(o?.onProgress ? { onProgress: o.onProgress } : {}),
+            });
+            log.done(`pushed ${r.digest.slice(0, 19)} (${human(r.bytes)})`);
+            return { ref: r.ref, digest: r.digest, bytes: r.bytes };
+          } finally {
+            await unlinkQuiet(tmp);
+          }
+        },
+        pull: async (ref, dst, o) => {
+          log.step(`pull ${ref} → ${dst}`);
+          const dir = await mkdtemp(joinPath(tmpdir(), "eae-oci-"));
+          try {
+            const reg = this.registryFor(ref);
+            const res = await reg.pull(parseRef(ref), dir, o?.onProgress ? { onProgress: o.onProgress } : {});
+            // upload each pulled file to the child under `dst`
+            const upload: Record<string, Uint8Array> = {};
+            for (const f of res.files) {
+              const data = await readFileBytes(f.path);
+              upload[`${dst.replace(/\/$/, "")}/${f.title}`] = data;
+            }
+            await this.put(jobname, upload);
+            log.done(`pulled (${human(res.bytes)})`);
+            return { ref, path: dst, bytes: res.bytes };
+          } finally {
+            await rmQuiet(dir);
+          }
+        },
+      },
+      artifact: {
+        put: async () => {
+          throw new Error("artifact.put not wired yet");
+        },
+        get: async () => {
+          throw new Error("artifact.get not wired yet");
+        },
+      },
+      secret: (name) => {
+        if (!secretNames.has(name)) throw new Error(`step did not declare secret.read(${name})`);
+        return this.opts.token ?? process.env[name] ?? "";
+      },
+    };
+  }
+
+  private registryFor(ref: string): Registry {
+    const r = parseRef(ref);
+    const token = this.opts.token ?? process.env.GITHUB_TOKEN ?? "";
+    if (!token) throw new Error("oci: no GITHUB_TOKEN to authenticate to the registry");
+    return new Registry(r.registry, { username: "x-access-token", token });
+  }
+
+  /** Stream a child file to a local temp file (via GET /get), return its path. */
+  private async downloadToTemp(jobname: string, remote: string): Promise<string> {
+    const dir = await mkdtemp(joinPath(tmpdir(), "eae-pull-"));
+    const out = `${dir}/${remote.split("/").pop() ?? "blob"}`;
+    const r = await fetch(this.url("/get", { jobname, path: remote }));
+    if (!r.ok) throw new Error(`get ${remote}: HTTP ${r.status}`);
+    const buf = Buffer.from(await r.arrayBuffer());
+    await writeFileBytes(out, buf);
+    return out;
+  }
+
+  private async readFile(jobname: string, p: string): Promise<Uint8Array> {
+    const r = await this.run(jobname, { shell: `base64 -w0 ${shellQ(p)}` });
+    if (!r.ok) throw new Error(`read ${p}: ${r.error ?? "exit " + r.exit}`);
+    return Buffer.from(r.output.join("").trim(), "base64");
+  }
+
+  /** Public so the context factory (below) can reuse the same /run plumbing. */
+  async execShell(jobname: string, cmd: string, onLine: (l: string) => void): Promise<ShResult> {
+    const out: string[] = [];
+    const r = await this.run(jobname, {
+      shell: cmd,
+      timeout: 3600,
+      env: this.opts.token ? [`GITHUB_TOKEN=${this.opts.token}`] : [],
+    });
+    for (const line of r.output) {
+      onLine(line);
+      out.push(line);
+    }
+    if (r.error) throw new Error(r.error);
+    return { code: r.exit, stdout: async () => out.join("\n") };
+  }
+
+  /** Finish every child (a step failed or the plan ended). */
+  async finishAll(): Promise<void> {
+    for (const c of this.children.values()) {
+      try {
+        await fetch(this.url("/finish", { jobname: c.jobname }), { method: "POST" });
+      } catch {
+        /* best effort */
+      }
+    }
+    this.children.clear();
+  }
+}

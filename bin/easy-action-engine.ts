@@ -10,6 +10,7 @@
 import { pathToFileURL } from "node:url";
 import path from "node:path";
 import { validate, printPlan, execute } from "../src/engine.ts";
+import { OrchdBackend } from "../src/backend/orchd.ts";
 import type { Plan } from "../src/plan.ts";
 
 async function loadPlan(file: string): Promise<Plan> {
@@ -49,17 +50,28 @@ if (cmd === "check") {
 }
 
 if (cmd === "run") {
-  // Real execution is wired to orchd REST in the backend; for now run in dry mode so the shape is
-  // visible without a runner. (The REST backend lands next.)
-  const backend = {
-    async runStep(_g: string, _ph: string, s: { type: string }, _i: unknown, ctx: { log: { line: (m: string) => void } }) {
-      ctx.log.line(`(no backend wired yet) ${s.type}`);
-      return { effects: [] };
-    },
-  };
-  const sum = await execute(p, backend as never, targets ? { targets } : {});
-  console.log(sum.ok ? "\nok" : "\nFAILED");
-  process.exit(sum.ok ? 0 : 1);
+  const control = process.env.GHA_CONTROL;
+  if (!control) {
+    console.error("run needs GHA_CONTROL (the orchd control URL). Under orchestrate.yml it is set for you;\n" +
+      "locally, start orchd first (see ghactrl) or use `plan`/`check` which need no runner.");
+    process.exit(2);
+  }
+  const backend = new OrchdBackend({
+    control,
+    ...(process.env.EAE_RUNNER ? { spawnTarget: process.env.EAE_RUNNER } : {}),
+    ...(process.env.GITHUB_TOKEN ? { token: process.env.GITHUB_TOKEN } : {}),
+  });
+  try {
+    const sum = await execute(p, backend, targets ? { targets } : {});
+    if (sum.effects.length) {
+      console.log("\neffects this run:");
+      for (const e of sum.effects) console.log(`  ${e.guest}/${e.phase}/${e.step}: ${e.effect}`);
+    }
+    console.log(sum.ok ? "\nok" : "\nFAILED");
+    process.exitCode = sum.ok ? 0 : 1;
+  } finally {
+    await backend.finishAll();
+  }
 }
 
 console.error(`unknown command ${cmd}`);

@@ -29,3 +29,8 @@ export { use };
 
 export { validate, printPlan, execute } from "./engine.ts";
 export type { Backend, RunSummary, Problem } from "./engine.ts";
+
+export { Registry, parseRef } from "./oci.ts";
+export type { Ref as OciRef } from "./oci.ts";
+export { OrchdBackend } from "./backend/orchd.ts";
+export type { OrchdOptions } from "./backend/orchd.ts";
