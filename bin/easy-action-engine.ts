@@ -11,6 +11,7 @@ import { pathToFileURL } from "node:url";
 import path from "node:path";
 import { validate, printPlan, execute } from "../src/engine.ts";
 import { OrchdBackend } from "../src/backend/orchd.ts";
+import { readTree } from "../src/upload.ts";
 import type { Plan } from "../src/plan.ts";
 
 async function loadPlan(file: string): Promise<Plan> {
@@ -25,7 +26,12 @@ async function loadPlan(file: string): Promise<Plan> {
 
 const [, , cmd, file, ...rest] = process.argv;
 const targetsArg = rest.find((a) => a.startsWith("--targets="))?.split("=")[1];
-const targets = targetsArg ? targetsArg.split(",").map((s) => s.trim()) : undefined;
+// --targets=… wins; else GHA_TARGETS (the orchestrate workflow's `targets` input); "all" = everything.
+const rawTargets = targetsArg ?? process.env.GHA_TARGETS ?? "";
+const targets =
+  rawTargets && rawTargets.trim() && rawTargets.trim() !== "all"
+    ? rawTargets.split(",").map((s) => s.trim()).filter(Boolean)
+    : undefined;
 
 if (!cmd || !file) {
   console.error("usage: easy-action-engine <check|plan|run> ci.ts [--targets=a,b]");
@@ -56,10 +62,14 @@ if (cmd === "run") {
       "locally, start orchd first (see ghactrl) or use `plan`/`check` which need no runner.");
     process.exit(2);
   }
+  // Ship the plan's folder (builder scripts, plugins, data) to each child so `sh` steps find their files.
+  const planDir = path.dirname(path.resolve(file));
+  const upload = process.env.EAE_NO_UPLOAD ? undefined : await readTree(planDir);
   const backend = new OrchdBackend({
     control,
     ...(process.env.EAE_RUNNER ? { spawnTarget: process.env.EAE_RUNNER } : {}),
     ...(process.env.GITHUB_TOKEN ? { token: process.env.GITHUB_TOKEN } : {}),
+    ...(upload ? { upload } : {}),
   });
   try {
     const sum = await execute(p, backend, targets ? { targets } : {});

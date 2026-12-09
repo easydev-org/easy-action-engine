@@ -1,0 +1,24 @@
+name: ci
+
+# The business repo's ONE workflow. It hands this folder (ci.ts + package.json) to the reusable
+# orchestrate workflow, which runs the engine. Entry is ci.ts -> the workflow runs it with tsx.
+
+on:
+  workflow_dispatch:
+    inputs:
+      targets: { description: "all | guest | a,b", required: false, default: all }
+      debug:   { description: "true = keep a FAILED guest's runner alive+idle for inspection", required: false, default: 'false' }
+
+jobs:
+  ci:
+    permissions:
+      actions: write
+      contents: read
+      packages: write
+    uses: easydev-org/gha-runner/.github/workflows/orchestrate.yml@main
+    with:
+      path: .
+      entry: ci.ts
+      targets: ${{ github.event.inputs.targets || 'all' }}
+      debug: ${{ github.event.inputs.debug || 'false' }}
+    secrets: inherit
