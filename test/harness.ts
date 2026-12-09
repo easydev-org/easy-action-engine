@@ -74,6 +74,24 @@ export async function test(name: string, def: StepDef, inputs: unknown, check?: 
   process.stdout.write(`${tag}  ${name}  (${r.ms}ms)${extra}\n`);
 }
 
+/** A standalone PASS/FAIL check that does not run a step (e.g. curl a live public URL). */
+export async function check(name: string, fn: () => void | Promise<void>): Promise<void> {
+  const t0 = Date.now();
+  let err: string | undefined;
+  try {
+    await fn();
+  } catch (e) {
+    err = (e as Error).message;
+  }
+  const status = err ? "fail" : "pass";
+  const tag = err ? "\x1b[31mFAIL\x1b[0m" : "\x1b[32mPASS\x1b[0m";
+  if (err) {
+    failN++;
+    failures.push({ name, error: err });
+  } else passN++;
+  process.stdout.write(`${tag}  ${name}  (${Date.now() - t0}ms)${err ? ` — ${err}` : ""}\n`);
+}
+
 export function summary(): number {
   process.stdout.write(`\n${passN} passed, ${failN} failed, ${skipN} skipped\n`);
   if (failN) {

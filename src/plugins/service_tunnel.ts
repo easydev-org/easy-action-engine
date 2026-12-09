@@ -60,12 +60,15 @@ export default defineStep({
     if (!pid || Number.isNaN(pid)) throw new Error("failed to start cloudflared");
     await ctx.sh(`echo ${pid} > ${shq(pidFile)}`);
 
-    // 3) Poll the log for the assigned trycloudflare URL (or a fatal error).
+    // 3) Poll the log for the assigned trycloudflare URL. cloudflared logs benign warnings at startup
+    //    (e.g. "failed to sufficiently increase receive buffer size"), so we must NOT treat any "failed"
+    //    substring as fatal. We bail early ONLY on an unmistakably-fatal line; otherwise wait out the
+    //    timeout. (On amd64 this warning tricked an earlier `grep failed` into a false failure.)
     const wait = await ctx.sh(
       `for n in $(seq 1 ${Math.max(1, Math.floor((i.timeoutSec ?? 60) / 1))}); do ` +
         `u=$(grep -oE 'https://[a-z0-9-]+\\.trycloudflare\\.com' ${shq(logFile)} | head -1); ` +
         `[ -n "$u" ] && { echo "$u"; exit 0; }; ` +
-        `grep -qiE 'failed|error' ${shq(logFile)} && { cat ${shq(logFile)} >&2; exit 1; }; ` +
+        `grep -qiE 'Failed to request quick Tunnel|error unmarshaling|status code: 4[0-9][0-9]' ${shq(logFile)} && { cat ${shq(logFile)} >&2; exit 1; }; ` +
         `sleep 1; done; ` +
         `echo "timed out waiting for tunnel URL" >&2; cat ${shq(logFile)} >&2; exit 1`,
     );
