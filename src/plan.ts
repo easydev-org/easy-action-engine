@@ -1,41 +1,35 @@
 // The PLAN builder — the user-facing, strongly-typed DSL. FULLY CHAINABLE: every method returns the
 // next builder, so a whole plan is one expression, one step per line.
 //
-//   export default plan("easy-vm")
-//     .guest("alpine-minimal")
-//       .build()
-//         .step(checkout({ repo: "me/proto" }))
-//         .step(git.changed({ paths: ["**/*.proto"] }))           // -> outputs {changed}
-//         .stepIf(git.changed.ref("changed"), buf.generate({...})) // run ONLY if protos changed
-//       .smoke().step(boot({...}))
-//     .preset("linux", ["alpine-minimal"]);
+//   // A "detect" task produces {changed, files}; later TASKS run only when relevant files changed.
+//   const ch = git.changed({ paths: ["api/**/*.proto"] });      // reference its outputs
+//   export default plan("proto")
+//     .guest("detect").build().step(checkout({...})).step(ch)
+//     .guest("gen-api").when(ch.ref("changed"))                  // whole TASK gated by a condition
+//        .build().step(buf.generate({...})).step(git.commit({...})).step(pr.open({...}))
+//   .preset("all", ["detect", "gen-api"]);
 //
-// The builder does NOT describe runners, DAG edges, or parallelism — the ENGINE derives those (build
-// before smoke; each guest independent → parallel; a step consuming a ref depends on its producer).
+// Conditions live on the TASK (guest), not on individual steps: a step is just an ordered unit of work
+// on a runner; "should this whole task run?" is a task-level decision, which also maps cleanly onto a
+// separate runner (a skipped task spends no runner at all).
 
 import type { StepInstance, Condition } from "./step.ts";
 
 export type Phase = "build" | "smoke";
 
-/** One planned step with an optional runtime condition (`.stepIf`). */
-export interface PlannedStep {
-  step: StepInstance;
-  when?: Condition;
-}
-
 export interface GuestSpec {
   name: string;
   os: string; // runner label for this guest (default ubuntu-latest)
-  build: PlannedStep[];
-  smoke: PlannedStep[];
+  build: StepInstance[];
+  smoke: StepInstance[];
+  /** TASK-level condition: the WHOLE guest runs only when this holds at runtime. It may reference
+   *  another guest's step output (e.g. a `git.changed` result); the engine then orders this guest
+   *  AFTER the producer. A false condition skips the entire task (no runner is spent on it). */
+  when?: Condition;
 }
 
-function toPlanned(steps: StepInstance[]): PlannedStep[] {
-  return steps.map((s) => ({ step: s }));
-}
-
-// Phase builder: you are inside a guest's `build` or `smoke`. `.step()`/`.stepIf()` add steps (chainable);
-// `.smoke()` switches to smoke; `.guest()`/`.preset()` leave the guest.
+// Phase builder: inside a guest's `build` or `smoke`. `.step()` adds a step (chainable); `.smoke()`
+// switches phase; `.guest()`/`.preset()` leave the guest.
 export class PhaseBuilder {
   constructor(
     private readonly _plan: Plan,
@@ -45,27 +39,27 @@ export class PhaseBuilder {
 
   /** Add one or more steps to the current phase. Chainable. */
   step(...steps: StepInstance[]): this {
-    this._guest[this._phase].push(...toPlanned(steps));
-    return this;
-  }
-
-  /** Add steps that run ONLY when `cond` is true at runtime (e.g. `git.changed.ref("changed")`). */
-  stepIf(cond: Condition, ...steps: StepInstance[]): this {
-    for (const step of steps) this._guest[this._phase].push({ step, when: cond });
+    this._guest[this._phase].push(...steps);
     return this;
   }
 
   /** Switch to the smoke phase (still inside this guest). */
   smoke(...steps: StepInstance[]): PhaseBuilder {
     this._phase = "smoke";
-    if (steps.length) this._guest.smoke.push(...toPlanned(steps));
+    if (steps.length) this._guest.smoke.push(...steps);
     return this;
   }
 
   /** Switch back to the build phase. */
   build(...steps: StepInstance[]): PhaseBuilder {
     this._phase = "build";
-    if (steps.length) this._guest.build.push(...toPlanned(steps));
+    if (steps.length) this._guest.build.push(...steps);
+    return this;
+  }
+
+  /** Set the TASK-level condition (equivalent to `.guest(name).when(cond)`; here for convenience). */
+  when(cond: Condition): this {
+    this._guest.when = cond;
     return this;
   }
 
@@ -83,6 +77,15 @@ export class GuestBuilder {
     private readonly _plan: Plan,
     private readonly _guest: GuestSpec,
   ) {}
+
+  /** Run this ENTIRE task only when `cond` holds at runtime. `cond` may reference another task's step
+   *  output (e.g. `changed.ref("changed")` or `includes(changed.ref("files"), "api/x.proto")`); the
+   *  engine adds a cross-task dependency so this task runs after the producer. A false condition
+   *  skips the task entirely — no runner is spawned for it. */
+  when(cond: Condition): this {
+    this._guest.when = cond;
+    return this;
+  }
 
   build(...steps: StepInstance[]): PhaseBuilder {
     const pb = new PhaseBuilder(this._plan, this._guest, "build");

@@ -1,10 +1,14 @@
 // The ENGINE: validate a Plan, print a dry-run, or execute it — deriving order and parallelism itself.
-// Steps run sequentially within a phase; a `Ref` input is resolved from the outputs of the step that
-// produced it (which also orders them), and `.stepIf(cond)` skips a step when its condition is false.
+//
+// CONDITIONS LIVE ON TASKS (guests), not on steps. A step is an ordered unit of work on a runner; "does
+// this whole task run?" is a task-level question, and a skipped task spawns no runner at all. A task's
+// `when` may reference another task's step output (`git.changed` → `{changed, files}`); the engine adds
+// a cross-task dependency and runs the dependent task AFTER the producer. Inside a task, steps run in
+// order (build → smoke) and a `Ref` input is resolved from the producing step's outputs.
 
-import type { Plan, Phase, GuestSpec, PlannedStep } from "./plan.ts";
+import type { Plan, Phase, GuestSpec } from "./plan.ts";
 import type { StepInstance, Ref, Condition } from "./step.ts";
-import { isRef } from "./step.ts";
+import { isRef, collectRefs } from "./step.ts";
 import { effectKey, describeEffect } from "./effects.ts";
 import type { EffectDecl } from "./effects.ts";
 import type { StepContext } from "./context.ts";
@@ -18,7 +22,6 @@ export interface Problem {
   message: string;
 }
 
-// Conditions carry a private symbol; re-declare the shape we check (kept in sync with step.ts).
 const COND = Symbol.for("ghactrl.cond");
 
 function declsOf(s: StepInstance): EffectDecl[] {
@@ -37,14 +40,14 @@ export function validate(p: Plan): Problem[] {
   for (const g of p.guests) {
     for (const phase of ["build", "smoke"] as Phase[]) {
       const seen = new Map<string, string>();
-      for (const ps of g[phase]) {
-        for (const d of declsOf(ps.step)) {
+      for (const s of g[phase]) {
+        for (const d of declsOf(s)) {
           const k = effectKey(d);
           if (!k) continue;
           if (seen.has(k)) {
-            problems.push({ guest: g.name, phase, step: ps.step.type, message: `effect conflict: ${describeEffect(d)} already produced above` });
+            problems.push({ guest: g.name, phase, step: s.type, message: `effect conflict: ${describeEffect(d)} already produced above` });
           } else {
-            seen.set(k, ps.step.type);
+            seen.set(k, s.type);
           }
         }
       }
@@ -60,8 +63,9 @@ function condLabel(c: Condition | undefined): string {
   const cc = c as Record<symbol, unknown>;
   if (cc[COND]) {
     const k = (c as { kind: string }).kind;
-    if (k === "not") return `  [if not …]`;
+    if (k === "includes") return `  [if … includes ${(c as { needle: string }).needle}]`;
     if (k === "equals") return `  [if … == value]`;
+    if (k === "not") return `  [if not …]`;
   }
   return "  [if …]";
 }
@@ -70,13 +74,13 @@ function condLabel(c: Condition | undefined): string {
 export function printPlan(p: Plan, out = process.stdout): void {
   out.write(`\nplan ${p.name}\n`);
   for (const g of p.guests) {
-    out.write(`  guest ${g.name}  (${g.os})\n`);
+    out.write(`  task ${g.name}  (${g.os})${condLabel(g.when)}\n`);
     for (const phase of ["build", "smoke"] as Phase[]) {
       if (g[phase].length === 0) continue;
       out.write(`    ${phase}:\n`);
-      for (const ps of g[phase]) {
-        out.write(`      • ${ps.step.type}${condLabel(ps.when)}\n`);
-        for (const d of declsOf(ps.step)) out.write(`          ↳ ${describeEffect(d)}\n`);
+      for (const s of g[phase]) {
+        out.write(`      • ${s.type}\n`);
+        for (const d of declsOf(s)) out.write(`          ↳ ${describeEffect(d)}\n`);
       }
     }
   }
@@ -90,7 +94,6 @@ export interface StepRun {
 }
 
 export interface Backend {
-  /** Run ONE step with RESOLVED inputs. Returns its outputs/effects (or throws on failure). */
   runStep(guest: GuestSpec, phase: Phase, step: StepInstance, resolvedInputs: unknown, ctx: StepContext): Promise<StepRun | void>;
 }
 
@@ -98,9 +101,9 @@ export interface RunSummary {
   ok: boolean;
   effects: { guest: string; phase: Phase; step: string; effect: string }[];
   skipped: { guest: string; phase: Phase; step: string }[];
+  skippedTasks: string[];
 }
 
-/** Deep-resolve Refs inside a step's inputs against the per-guest output store. */
 function resolveInputs(value: unknown, outputs: Map<string, unknown>): unknown {
   if (isRef(value)) {
     if (!outputs.has(value.step)) throw new Error(`ref to unproduced step ${value.step}.${value.field}`);
@@ -116,14 +119,10 @@ function resolveInputs(value: unknown, outputs: Map<string, unknown>): unknown {
   return value;
 }
 
-/** Is a condition true given the outputs so far? */
 function evalCondition(c: Condition | undefined, outputs: Map<string, unknown>): boolean {
   if (c === undefined) return true;
   if (typeof c === "boolean") return c;
-  if (isRef(c)) {
-    const v = resolveInputs(c, outputs);
-    return Boolean(v);
-  }
+  if (isRef(c)) return Boolean(resolveInputs(c, outputs));
   const cc = c as Record<symbol, unknown>;
   if (cc[COND]) {
     const kind = (c as { kind: string }).kind;
@@ -131,50 +130,103 @@ function evalCondition(c: Condition | undefined, outputs: Map<string, unknown>):
       const e = c as { ref: Ref<unknown>; value: unknown };
       return resolveInputs(e.ref, outputs) === e.value;
     }
-    if (kind === "not") {
-      const e = c as { inner: Condition };
-      return !evalCondition(e.inner, outputs);
+    if (kind === "includes") {
+      const e = c as { ref: Ref<unknown>; needle: string };
+      const v = resolveInputs(e.ref, outputs);
+      if (Array.isArray(v)) return v.map(String).includes(e.needle);
+      return typeof v === "string" && v.includes(e.needle);
     }
+    if (kind === "not") return !evalCondition((c as { inner: Condition }).inner, outputs);
   }
   return false;
 }
 
-/** Execute a plan: guests in parallel, steps in order within a guest's build→smoke. */
+function guestOfStep(guests: GuestSpec[], stepId: string): string | undefined {
+  for (const g of guests) {
+    for (const phase of ["build", "smoke"] as Phase[]) {
+      for (const s of g[phase]) if (s.id === stepId) return g.name;
+    }
+  }
+  return undefined;
+}
+
+/** Cross-task deps: any task whose step it references (in inputs, or in its task `when`). */
+function guestDeps(g: GuestSpec, guests: GuestSpec[]): Set<string> {
+  const refIds = new Set<string>();
+  for (const phase of ["build", "smoke"] as Phase[]) {
+    for (const s of g[phase]) collectRefs(s.inputs, refIds);
+  }
+  if (g.when) collectRefs(g.when, refIds);
+  const deps = new Set<string>();
+  for (const id of refIds) {
+    const owner = guestOfStep(guests, id);
+    if (owner && owner !== g.name) deps.add(owner);
+  }
+  return deps;
+}
+
+/** Execute: tasks form a DAG (parallel when independent, ordered by cross-task Refs). Within a task,
+ *  steps run in order; a task whose `when` is false is skipped without spawning a runner. */
 export async function execute(p: Plan, backend: Backend, opts: { targets?: string[]; log?: StepLogger } = {}): Promise<RunSummary> {
   const rootLog = opts.log ?? makeLogger("");
   const guests = opts.targets ? p.guests.filter((g) => opts.targets!.includes(g.name)) : p.guests;
   const effects: RunSummary["effects"] = [];
   const skipped: RunSummary["skipped"] = [];
+  const skippedTasks: string[] = [];
+  const outputs = new Map<string, unknown>();
+  const done = new Map<string, boolean>();
   let ok = true;
 
-  await Promise.all(
-    guests.map(async (g) => {
-      const outputs = new Map<string, unknown>(); // stepId -> its outputs
-      for (const phase of ["build", "smoke"] as Phase[]) {
-        if (g[phase].length === 0) continue;
-        rootLog.step(`${g.name} ▸ ${phase}`);
-        const stepLog = makeLogger("    ");
-        for (const ps of g[phase] as PlannedStep[]) {
-          const ctx = makeDryContext(stepLog);
-          if (!evalCondition(ps.when, outputs)) {
-            stepLog.line(`⤼ ${ps.step.type} (condition false, skipped)`);
-            skipped.push({ guest: g.name, phase, step: ps.step.type });
-            continue;
-          }
-          try {
-            const resolved = resolveInputs(ps.step.inputs, outputs);
-            const res = await backend.runStep(g, phase, ps.step, resolved, ctx);
-            if (res?.outputs !== undefined) outputs.set(ps.step.id, res.outputs);
-            for (const e of (res?.effects ?? [])) effects.push({ guest: g.name, phase, step: ps.step.type, effect: e.kind });
-          } catch (err) {
-            ok = false;
-            stepLog.line(`✗ ${ps.step.type}: ${(err as Error).message}`);
-          }
+  async function runGuest(g: GuestSpec): Promise<void> {
+    if (!evalCondition(g.when, outputs)) {
+      rootLog.step(`task ${g.name} — condition false, skipped`);
+      skippedTasks.push(g.name);
+      done.set(g.name, true);
+      return;
+    }
+    let guestOk = true;
+    for (const phase of ["build", "smoke"] as Phase[]) {
+      if (g[phase].length === 0) continue;
+      rootLog.step(`task ${g.name} ▸ ${phase}`);
+      const stepLog = makeLogger("    ");
+      for (const s of g[phase]) {
+        const ctx = makeDryContext(stepLog);
+        try {
+          const resolved = resolveInputs(s.inputs, outputs);
+          const res = await backend.runStep(g, phase, s, resolved, ctx);
+          if (res?.outputs !== undefined) outputs.set(s.id, res.outputs);
+          for (const e of res?.effects ?? []) effects.push({ guest: g.name, phase, step: s.type, effect: e.kind });
+        } catch (err) {
+          guestOk = false;
+          ok = false;
+          stepLog.line(`✗ ${s.type}: ${(err as Error).message}`);
         }
       }
-    }),
-  );
-  return { ok, effects, skipped };
+    }
+    done.set(g.name, guestOk);
+  }
+
+  const pending = new Set(guests.map((g) => g.name));
+  const running = new Map<string, Promise<void>>();
+  const byName = new Map(guests.map((g) => [g.name, g]));
+  while (pending.size || running.size) {
+    for (const name of [...pending]) {
+      const g = byName.get(name)!;
+      if ([...guestDeps(g, guests)].every((d) => done.has(d))) {
+        pending.delete(name);
+        running.set(name, runGuest(g).finally(() => running.delete(name)));
+      }
+    }
+    if (running.size === 0) {
+      for (const name of [...pending]) {
+        pending.delete(name);
+        await runGuest(byName.get(name)!);
+      }
+      break;
+    }
+    await Promise.race(running.values());
+  }
+  return { ok, effects, skipped, skippedTasks };
 }
 
 function makeDryContext(log: StepLogger): StepContext {

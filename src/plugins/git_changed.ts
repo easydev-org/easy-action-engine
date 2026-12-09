@@ -1,31 +1,35 @@
-// Built-in plugin: did the given paths change? Outputs `changed` (a boolean) that a later `.stepIf`
-// consumes: `.step(git.changed({paths:["**/*.proto"]})).stepIf(git.changed.ref("changed"), …)`.
-// No destructive effect (read-only git diff).
+// Built-in plugin: which paths changed? Outputs `changed` (bool) + `files` (string[]). Precise enough
+// to gate on ONE file: `.stepIf(includes(ch.ref("files"), "api/user.proto"), …)` or paths:["api/user.proto"].
+//
+// Read-only: unions the diffs against a base ref, the staged/unstaged working tree, and untracked files,
+// so it sees committed, staged, modified AND brand-new files (a fresh .proto has no "diff").
 import { z } from "../zod.ts";
 import { defineStep } from "../step.ts";
 
 export default defineStep({
   type: "git.changed",
   inputs: z.object({
-    paths: z.array(z.string()).default(["**/*.proto"]),
-    against: z.string().default("origin/main"), // compare against this ref
+    paths: z.array(z.string()).default(["**/*.proto"]), // git pathspecs (a single file is fine)
+    against: z.string().default("origin/main"),
   }),
   outputs: z.object({ changed: z.boolean(), files: z.array(z.string()) }),
   effects: () => [],
   requires: ["git"],
   async run(ctx, i) {
-    // git diff against a ref, limited to the paths. Print names, mark changed if any.
-    const paths = (i.paths ?? ["**/*.proto"]).map((p) => `'${p.replace(/'/g, `'\\''`)}'`).join(" ");
-    ctx.log.step(`git diff ${i.against} -- ${paths}`);
+    const specs = (i.paths ?? ["**/*.proto"]).map((p) => `'${p.replace(/'/g, `'\\''`)}'`).join(" ");
+    const base = i.against ?? "origin/main";
+    ctx.log.step(`git changed? ${specs} (vs ${base})`);
     if (ctx.dryRun) return { changed: true, files: [] };
-    // Try the ref first; if it does not exist (shallow clone), fall back to the last commit range.
+    // Union of three sources; `|| true` so a missing base ref (shallow clone) does not abort.
     const cmd =
-      `(git diff --name-only ${i.against}...HEAD -- ${paths} 2>/dev/null || true)`;
+      `{ git diff --name-only ${base}...HEAD -- ${specs} 2>/dev/null || true; ` +
+      `git diff --name-only -- ${specs} 2>/dev/null || true; ` +
+      `git diff --cached --name-only -- ${specs} 2>/dev/null || true; ` +
+      `git ls-files --others --exclude-standard -- ${specs} 2>/dev/null || true; } | sort -u`;
     const r = await ctx.sh(cmd, { onLine: (l) => l && ctx.log.line(l) });
-    const out = (await r.stdout()).trim();
-    const files = out ? out.split("\n") : [];
+    const files = (await r.stdout()).trim().split("\n").filter(Boolean);
     const changed = files.length > 0;
-    ctx.log.done(changed ? `${files.length} changed` : "no changes");
+    ctx.log.done(changed ? `${files.length} file(s) changed` : "no changes");
     return { changed, files };
   },
 });

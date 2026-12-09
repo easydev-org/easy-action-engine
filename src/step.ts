@@ -19,16 +19,18 @@ export function isRef(v: unknown): v is Ref<unknown> {
   return typeof v === "object" && v !== null && (v as Record<symbol, unknown>)[REF] === true;
 }
 
-// A condition evaluated by the ENGINE at runtime (before a step runs). A `Ref<boolean>` or literal
-// boolean is accepted; `equals(ref, v)` and `not(cond)` compose. "proto changed → run buf" is:
-//   const ch = git.changed({ paths: ["**/*.proto"] });
-//   ...step(ch).stepIf(ch.ref("changed"), buf.generate({...}))
+// A condition evaluated by the ENGINE at runtime (before a step or a whole Task runs). A
+// `Ref<boolean>`/literal, plus combinators: equals(ref,v), not(c), includes(ref, needle).
 export type Condition =
   | boolean
   | Ref<boolean>
   | { readonly [COND]: true; readonly kind: "equals"; ref: Ref<unknown>; value: unknown }
+  | { readonly [COND]: true; readonly kind: "includes"; ref: Ref<unknown>; needle: string }
   | { readonly [COND]: true; readonly kind: "not"; inner: Condition };
 const COND = Symbol.for("ghactrl.cond");
+
+/** Condition machinery is read by the engine; export the symbol so both agree. */
+export const CONDITION = COND;
 
 export function truthy(ref: Ref<unknown>): Condition {
   return ref as unknown as Condition;
@@ -36,8 +38,35 @@ export function truthy(ref: Ref<unknown>): Condition {
 export function equals(ref: Ref<unknown>, value: unknown): Condition {
   return { [COND]: true, kind: "equals", ref, value };
 }
+/** True when the ref (a string or string[]) CONTAINS `needle` (substring or exact array element). */
+export function includes(ref: Ref<unknown>, needle: string): Condition {
+  return { [COND]: true, kind: "includes", ref, needle };
+}
 export function not(inner: Condition): Condition {
   return { [COND]: true, kind: "not", inner };
+}
+
+/** Collect every step id referenced by a value (inputs or a Condition), for dependency ordering. */
+export function collectRefs(value: unknown, into: Set<string> = new Set()): Set<string> {
+  if (isRef(value)) {
+    into.add(value.step);
+    return into;
+  }
+  if (Array.isArray(value)) {
+    for (const v of value) collectRefs(v, into);
+    return into;
+  }
+  if (value && typeof value === "object") {
+    const cc = value as Record<symbol, unknown>;
+    if (cc[COND]) {
+      const c = value as { kind: string; ref?: Ref<unknown>; inner?: Condition };
+      if (c.ref) collectRefs(c.ref, into);
+      if (c.inner) collectRefs(c.inner, into);
+      return into;
+    }
+    for (const v of Object.values(value)) collectRefs(v, into);
+  }
+  return into;
 }
 
 let SEQ = 0;

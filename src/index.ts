@@ -7,9 +7,9 @@
 // user plugin is any other file exporting `defineStep(...)`, imported directly or via `use("./steps/x.ts")`.
 
 export { plan, Plan, PhaseBuilder, GuestBuilder } from "./plan.ts";
-export type { GuestSpec, Phase, PlannedStep } from "./plan.ts";
+export type { GuestSpec, Phase } from "./plan.ts";
 
-export { defineStep, equals, not, isRef } from "./step.ts";
+export { defineStep, equals, includes, not, isRef, collectRefs } from "./step.ts";
 export type { StepDef, StepInstance, Ref, Condition } from "./step.ts";
 
 export type { EffectDecl, Effect } from "./effects.ts";
