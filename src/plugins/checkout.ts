@@ -3,7 +3,7 @@ import { z } from "../zod.ts";
 import { defineStep } from "../step.ts";
 
 export default defineStep({
-  type: "checkout",
+  type: "core.checkout",
   inputs: z.object({
     repo: z.string(), // "owner/name" or a full URL
     ref: z.string().default("main"),

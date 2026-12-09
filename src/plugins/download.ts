@@ -4,7 +4,7 @@ import { defineStep } from "../step.ts";
 import { human, shellQ } from "../util.ts";
 
 export default defineStep({
-  type: "download",
+  type: "core.download",
   inputs: z.object({
     url: z.string().url(),
     dst: z.string(),

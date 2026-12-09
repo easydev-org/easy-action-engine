@@ -4,7 +4,7 @@ import { z } from "../zod.ts";
 import { defineStep } from "../step.ts";
 
 export default defineStep({
-  type: "script",
+  type: "core.script",
   inputs: z.object({
     lang: z.enum(["python3", "python", "node", "bash", "sh", "pwsh", "powershell"]),
     code: z.string().optional(),

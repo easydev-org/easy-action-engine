@@ -3,7 +3,7 @@ import { z } from "../zod.ts";
 import { defineStep } from "../step.ts";
 
 export default defineStep({
-  type: "docker",
+  type: "docker.build",
   inputs: z.object({
     action: z.enum(["build", "run", "push", "pull"]),
     image: z.string().optional(),

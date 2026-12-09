@@ -4,7 +4,7 @@ import { z } from "../zod.ts";
 import { defineStep } from "../step.ts";
 
 export default defineStep({
-  type: "file.write",
+  type: "core.file_write",
   inputs: z.object({
     path: z.string(),
     content: z.string(),

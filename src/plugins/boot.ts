@@ -4,7 +4,7 @@ import { z } from "../zod.ts";
 import { defineStep } from "../step.ts";
 
 export default defineStep({
-  type: "boot",
+  type: "vm.boot",
   inputs: z.object({
     kernel: z.string(),
     append: z.string(),

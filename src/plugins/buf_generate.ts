@@ -4,7 +4,7 @@ import { z } from "../zod.ts";
 import { defineStep } from "../step.ts";
 
 export default defineStep({
-  type: "buf.generate",
+  type: "proto.buf_generate",
   inputs: z.object({
     template: z.string().default("buf.gen.yaml"),
     dir: z.string().default("."),

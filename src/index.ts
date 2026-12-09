@@ -1,10 +1,11 @@
 // Public API of easy-action-engine. A plan file does:
 //
-//   import { plan, oci, boot, sh, git, pr, buf, step, use, defineStep } from "easy-action-engine";
-//   import deploy from "./steps/deploy.ts";        // a plugin: one file
+//   import { plan, core, python, node, go, rust, java, docker, oci, service, git, pr, release,
+//            proto, vm, toolchain, changed, ciBranch, use, defineStep } from "easy-action-engine";
+//   import tf from "./steps/terraform.ts";   // a user plugin: one file
 //
-// `oci.push(...)`, `boot(...)`, `git.commit(...)`, `buf.generate(...)` … are the BUILT-IN plugins; a
-// user plugin is any other file exporting `defineStep(...)`, imported directly or via `use("./steps/x.ts")`.
+// Steps are NAMESPACED: `python.pip_install(...)`, `oci.push(...)`, `git.changed(...)`. A user plugin
+// picks any namespace (e.g. `myco.terraform`) and is imported directly or via `use("./steps/x.ts")`.
 
 export { plan, Plan, PhaseBuilder, GuestBuilder } from "./plan.ts";
 export type { GuestSpec, Phase } from "./plan.ts";
@@ -19,19 +20,34 @@ export type { StepLogger } from "./log.ts";
 
 import { builtin, use } from "./registry.ts";
 
-// built-in plugins — every one is the SAME shape as a user plugin file.
-export const sh = builtin.sh;
-export const script = builtin.script;
-export const boot = builtin.boot;
-export const docker = builtin.docker;
-export const checkout = builtin.checkout;
-export const download = builtin.download;
-export const assert = builtin.assert;
-export const file = { write: builtin["file.write"] };
+// ---- namespaced built-in plugins (the DSL) ----
+export const core = {
+  sh: builtin["core.sh"],
+  script: builtin["core.script"],
+  file_write: builtin["core.file_write"],
+  checkout: builtin["core.checkout"],
+  download: builtin["core.download"],
+  assert: builtin["core.assert"],
+  http: builtin["core.http"],
+  cache: builtin["core.cache"],
+};
 export const oci = { push: builtin["oci.push"], pull: builtin["oci.pull"] };
+export const docker = { build: builtin["docker.build"] };
+export const proto = { buf_generate: builtin["proto.buf_generate"] };
 export const git = { changed: builtin["git.changed"], commit: builtin["git.commit"] };
 export const pr = { open: builtin["pr.open"] };
-export const buf = { generate: builtin["buf.generate"] };
+export const python = { pip_install: builtin["python.pip_install"] };
+export const node = { npm: builtin["node.npm"] };
+export const release = { asset: builtin["release.asset"] };
+export const service = { start: builtin["service.start"] };
+export const toolchain = { setup: builtin["toolchain.setup"] };
+export const vm = { boot: builtin["vm.boot"] };
+
+// ---- handful of flat aliases kept for readability at call sites ----
+export const sh = core.sh;
+export const script = core.script;
+export const boot = vm.boot;
+export const assert = core.assert;
 
 /** Load a user plugin by path (the "one file, no npm" mechanism). */
 export { use };

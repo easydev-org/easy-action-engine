@@ -1,8 +1,9 @@
-// PLUGIN REGISTRY. Built-ins and user plugins are THE SAME: a file exporting `defineStep(...)`.
+// PLUGIN REGISTRY — built-ins and user plugins are THE SAME (a file exporting defineStep(...)).
 //
-// A user plugin is loaded by PATH — no npm publish. `use("./steps/x.ts")` dynamically imports it.
-// Built-ins live in src/plugins/*.ts and are re-exported here, so `oci.push` is literally the same
-// object shape a user's plugin exports — no special-casing in the engine.
+// Steps are NAMESPACED by `type` = "<namespace>.<action>" (e.g. "python.pip_install", "oci.push").
+// The namespace is the category; the index groups exports the same way so a plan reads `python.pip_install(...)`,
+// `oci.push(...)`, `git.changed(...)`. A user plugin picks ANY namespace (e.g. "myco.terraform") and is
+// loaded by path; the engine keys everything on the type string, so there is no special-casing.
 
 import { pathToFileURL } from "node:url";
 import path from "node:path";
@@ -22,22 +23,37 @@ import gitChangedDef from "./plugins/git_changed.ts";
 import gitCommitDef from "./plugins/git_commit.ts";
 import prOpenDef from "./plugins/pr_open.ts";
 import bufGenerateDef from "./plugins/buf_generate.ts";
+import pipDef from "./plugins/pip.ts";
+import npmDef from "./plugins/npm.ts";
+import releaseDef from "./plugins/release.ts";
+import cacheDef from "./plugins/cache.ts";
+import serviceDef from "./plugins/service.ts";
+import httpDef from "./plugins/http.ts";
+import setupDef from "./plugins/setup.ts";
 
+/** Every built-in plugin, keyed by its namespaced `type`. */
 export const builtin = {
-  sh: shDef,
-  script: scriptDef,
+  "core.sh": shDef,
+  "core.script": scriptDef,
+  "core.file_write": fileWriteDef,
+  "core.checkout": checkoutDef,
+  "core.download": downloadDef,
+  "core.assert": assertDef,
+  "core.http": httpDef,
+  "core.cache": cacheDef,
   "oci.push": pushDef,
   "oci.pull": pullDef,
-  boot: bootDef,
-  "file.write": fileWriteDef,
-  docker: dockerDef,
-  checkout: checkoutDef,
-  download: downloadDef,
-  assert: assertDef,
+  "docker.build": dockerDef,
+  "proto.buf_generate": bufGenerateDef,
   "git.changed": gitChangedDef,
   "git.commit": gitCommitDef,
   "pr.open": prOpenDef,
-  "buf.generate": bufGenerateDef,
+  "python.pip_install": pipDef,
+  "node.npm": npmDef,
+  "release.asset": releaseDef,
+  "service.start": serviceDef,
+  "toolchain.setup": setupDef,
+  "vm.boot": bootDef,
 } as const;
 
 /** Load a plugin from a file path (relative to cwd or absolute). Returns its default StepDef. */

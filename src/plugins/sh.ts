@@ -3,7 +3,7 @@ import { z } from "../zod.ts";
 import { defineStep } from "../step.ts";
 
 export default defineStep({
-  type: "sh",
+  type: "core.sh",
   inputs: z.object({
     run: z.string(),
     cwd: z.string().optional(),

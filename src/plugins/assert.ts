@@ -4,7 +4,7 @@ import { z } from "../zod.ts";
 import { defineStep } from "../step.ts";
 
 export default defineStep({
-  type: "assert",
+  type: "core.assert",
   inputs: z.object({
     run: z.string(), // a shell line that must exit 0
     message: z.string().default("assertion failed"),
