@@ -1,7 +1,7 @@
-// A PLUGIN — one file, no npm publish. Drop it in your repo and import it by relative path.
-// It declares its typed inputs/outputs and uses the context (log/sh) like a built-in step.
-import { defineStep } from "../../src/step.ts";
-import { z } from "../../src/zod.ts";
+// A PLUGIN — one file, no npm publish. To share it across repos, commit it to a repo and load it with
+// `uses("owner/repo@ref:path/to/this.ts")`. It imports ONLY from the engine package, so it works from any
+// repo that depends on easy-action-engine.
+import { defineStep, z } from "easy-action-engine";
 
 export default defineStep({
   type: "deploy",

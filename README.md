@@ -36,8 +36,7 @@ export default plan("easy-vm")
 
 ```ts
 // steps/deploy.ts
-import { defineStep } from "easy-action-engine";
-import { z } from "easy-action-engine/zod";
+import { defineStep, z } from "easy-action-engine";
 
 export default defineStep({
   type: "deploy",
@@ -55,6 +54,34 @@ export default defineStep({
 
 A step only ever touches the **context** (`ctx.log / sh / fs / oci / artifact / secret`), never the raw
 process/network — so it stays portable and, later, sandboxable.
+
+## Reuse a step from ANOTHER repo — like `uses: owner/repo@ref`
+
+A step is just a file in a git repo. Any repo can define it and any OTHER repo can consume it by ref —
+the equivalent of a GitHub Action's `uses:`:
+
+```ts
+// repo A: easydev-org/my-steps  (steps/greet.ts — imports ONLY from the engine package)
+import { defineStep, z } from "easy-action-engine";
+export default defineStep({ type: "myco.greet", inputs: z.object({ who: z.string() }), /* … */ });
+```
+
+```ts
+// repo C: ci.ts — consumes repo A's step by ref (tag / branch / sha); `:path` defaults to action.ts
+import { plan, usesStep } from "easy-action-engine";
+
+export default plan("demo")
+  .guest("a", "ubuntu-26.04").build()
+    .step(await usesStep("easydev-org/my-steps@v1:steps/greet.ts", { who: "engine" }));
+```
+
+- `uses("owner/repo@ref[:path]")` fetches the file over raw.githubusercontent.com at that ref, caches it
+  under `.eae/steps/<hash>/`, and imports it — inputs are validated by the step's own zod schema.
+- It works because the step imports `{ defineStep, z } from "easy-action-engine"`, which the consumer
+  repo already depends on.
+- `useFile(spec, "scripts/run.sh")` resolves an auxiliary file the step ships, for upload to the runner.
+- See [`easydev-org/eae-example-steps`](https://github.com/easydev-org/eae-example-steps) for a real,
+  tagged, cross-repo step that the e2e suite loads live.
 
 ## Built-in steps (namespaced)
 

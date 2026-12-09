@@ -1,8 +1,9 @@
 // Public API of easy-action-engine. A plan file does:
 //
 //   import { plan, core, python, node, go, rust, java, docker, oci, service, git, pr, release,
-//            proto, qemu, changed, ciBranch, use, defineStep } from "easy-action-engine";
+//            proto, qemu, changed, ciBranch, use, uses, usesStep, defineStep, z } from "easy-action-engine";
 //   import tf from "./steps/terraform.ts";   // a user plugin: one file
+//   await usesStep("owner/repo@v1:steps/x.ts", {…});  // a step DEFINED IN ANOTHER REPO, like `uses:`
 //
 // Steps are NAMESPACED: `python.pip_install(...)`, `oci.push(...)`, `git.changed(...)`. A user plugin
 // picks any namespace (e.g. `myco.terraform`) and is imported directly or via `use("./steps/x.ts")`.
@@ -11,7 +12,10 @@ export { plan, Plan, PhaseBuilder, GuestBuilder } from "./plan.ts";
 export type { GuestSpec, Phase } from "./plan.ts";
 
 export { defineStep, equals, includes, changed, not, isRef, collectRefs } from "./step.ts";
-export type { StepDef, StepInstance, Ref, Condition } from "./step.ts";
+export type { StepDef, StepInstance, Ref, Condition, Platform } from "./step.ts";
+// Re-export zod's `z` from the MAIN entry so a plugin file needs only `import { defineStep, z } from
+// "easy-action-engine"` — no separate dependency, works from any repo (the engine is a dependency there).
+export { z } from "./zod.ts";
 
 export type { EffectDecl, Effect } from "./effects.ts";
 export { describeEffect, effectKey } from "./effects.ts";
@@ -57,6 +61,9 @@ export const assert = core.assert;
 
 /** Load a user plugin by path (the "one file, no npm" mechanism). */
 export { use };
+/** Reuse a step DEFINED IN ANOTHER REPO, like `uses: owner/repo@ref` (fetched from GitHub, cached, imported). */
+export { uses, usesStep, useFile, parseUse } from "./uses.ts";
+export type { UseRef } from "./uses.ts";
 
 export { validate, printPlan, execute } from "./engine.ts";
 export { runIfOrchestrated } from "./run.ts";

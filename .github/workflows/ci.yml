@@ -27,6 +27,8 @@ jobs:
       - uses: actions/setup-node@v4
         with: { node-version: '22' }
       - run: npm ci
+      - name: self-link the engine (so cross-repo uses() steps can import "easy-action-engine")
+        run: mkdir -p node_modules && ln -sfn "$PWD" node_modules/easy-action-engine
       - run: npx tsc --noEmit
       - name: install buf (for proto.buf_generate e2e)
         run: |
@@ -50,6 +52,8 @@ jobs:
       - uses: actions/setup-node@v4
         with: { node-version: '22' }
       - run: npm ci
+      - name: self-link the engine (so cross-repo uses() steps can import "easy-action-engine")
+        run: mkdir -p node_modules && ln -sfn "$PWD" node_modules/easy-action-engine
       - run: npx tsc --noEmit
       - name: install buf (for proto.buf_generate e2e)
         run: |
