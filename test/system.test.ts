@@ -5,6 +5,10 @@ import { test, summary } from "./harness.ts";
 import { qemu, service } from "../src/index.ts";
 import http from "node:http";
 import { execSync } from "node:child_process";
+import { mkdtempSync } from "node:fs";
+import { existsSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 
 if (process.env.EAE_E2E_HEAVY === "0") {
   process.stdout.write("\x1b[33mSKIP\x1b[0m  qemu.install + service.tunnel (EAE_E2E_HEAVY=0 on this job)\n");
@@ -17,8 +21,28 @@ if (process.arch === "x64") {
     if (!o?.ok) throw new Error("qemu.install did not report ok");
     execSync("qemu-system-x86_64 --version", { stdio: "ignore" });
   });
+
+  // qemu.boot: boot a tiny Alpine netboot kernel under KVM; the kernel always prints "Linux version" to
+  // the serial console. Direct qemu (-enable-kvm), no external hypervisor helper.
+  if (existsSync("/dev/kvm")) {
+    const kdir = mkdtempSync(join(tmpdir(), "eae-kvm-"));
+    const base = "https://dl-cdn.alpinelinux.org/alpine/latest-stable/releases/x86_64/netboot";
+    const vmlinuz = join(kdir, "vmlinuz-lts");
+    const initrd = join(kdir, "initramfs-lts");
+    execSync(`curl -fsSL ${base}/vmlinuz-lts -o ${JSON.stringify(vmlinuz)}`, { stdio: "inherit" });
+    execSync(`curl -fsSL ${base}/initramfs-lts -o ${JSON.stringify(initrd)}`, { stdio: "inherit" });
+    await test("qemu.boot boots a kernel under KVM", qemu.boot, {
+      kernel: vmlinuz, initrd, append: "console=ttyS0", accel: "kvm", timeoutSec: 120,
+      assert: ["Linux version"],
+    }, (o: any) => {
+      if (!o?.ok) throw new Error("qemu.boot reported not ok");
+      if (!String(o?.console).includes("Linux version")) throw new Error("console had no kernel banner");
+    });
+  } else {
+    process.stdout.write("\x1b[33mSKIP\x1b[0m  qemu.boot (no /dev/kvm on this runner)\n");
+  }
 } else {
-  process.stdout.write("\x1b[33mSKIP\x1b[0m  qemu.install (x86-only package set)\n");
+  process.stdout.write("\x1b[33mSKIP\x1b[0m  qemu.install + qemu.boot (x86-only)\n");
 }
 
 // service.tunnel: serve a tiny HTTP server, expose it, and fetch it back over the PUBLIC URL. Cloudflare
