@@ -34,17 +34,16 @@ writeFileSync(join(ddir, "Program.cs"), "System.Console.WriteLine(\"hi\");\n");
 await test("dotnet.build (skips if no dotnet)", dotnet.build, { dir: ddir, action: "build" });
 
 // proto.buf_generate (needs `buf`; installed in CI). A real module + a local no-op protoc plugin
-// (an empty CodeGeneratorResponse is valid) so `buf generate` runs end-to-end.
+// (an empty CodeGeneratorResponse is valid) so `buf generate` runs end-to-end. `local:` points at the
+// plugin's ABSOLUTE path because ctx.sh's env is fixed at backend construction (PATH edits don't reach it).
 const pdir = mkdtempSync(join(tmpdir(), "eae-proto-"));
-writeFileSync(join(pdir, "buf.yaml"), "version: v2\nmodules:\n  - path: .\n");
-writeFileSync(join(pdir, "buf.gen.yaml"),
-  "version: v2\nplugins:\n  - local: protoc-gen-noop\n    out: gen\n");
-writeFileSync(join(pdir, "a.proto"), "syntax = \"proto3\";\npackage e2e;\nmessage A { string x = 1; }\n");
 const nop = join(pdir, "protoc-gen-noop");
 writeFileSync(nop, "#!/bin/sh\ncat >/dev/null\nexit 0\n");
 execSync(`chmod +x ${JSON.stringify(nop)}`);
-// buf resolves `local:` plugins from PATH, so prepend the temp dir.
-process.env.PATH = `${pdir}:${process.env.PATH ?? ""}`;
+writeFileSync(join(pdir, "buf.yaml"), "version: v2\nmodules:\n  - path: .\n");
+writeFileSync(join(pdir, "buf.gen.yaml"),
+  `version: v2\nplugins:\n  - local: ${nop}\n    out: gen\n`);
+writeFileSync(join(pdir, "a.proto"), "syntax = \"proto3\";\npackage e2e;\nmessage A { string x = 1; }\n");
 await test("proto.buf_generate runs buf generate", proto.buf_generate, { dir: pdir, template: "buf.gen.yaml" }, (o: any) => {
   if (o?.code !== 0) throw new Error(`buf generate exit ${o?.code}`);
 });

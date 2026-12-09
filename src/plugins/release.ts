@@ -32,7 +32,7 @@ export default defineStep({
       const ow = i.overwrite ? "--clobber " : "";
       cmd = `${env}gh release upload ${shq(i.tag ?? "latest")} ${(i.files ?? []).map(shq).join(" ")} ${ow}${repo}`.trim();
     } else {
-      const pat = i.asset ? `${shq(i.asset)} ` : "";
+      const pat = i.asset ? `--pattern ${shq(i.asset)} ` : "";
       cmd = `mkdir -p ${shq(i.dir ?? ".")} && ${env}gh release download ${shq(i.tag ?? "latest")} ${pat}--dir ${shq(i.dir ?? ".")} ${repo}`.trim();
     }
     const r = await ctx.sh(cmd, { onLine: (l) => ctx.log.line(l) });

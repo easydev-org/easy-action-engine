@@ -80,7 +80,19 @@ export default defineStep({
       );
       if (wait.code === 0) {
         const url = (await wait.stdout()).trim().split("\n").pop() ?? "";
-        ctx.log.done(`public ${url}`);
+        // Beyond a URL, require cloudflared to have REGISTERED a connection with Cloudflare's edge — that
+        // is the real proof our tunnel machinery works. (Whether the shared quick-tunnel edge proxies a
+        // request from a particular cloud IP is Cloudflare's side, not ours.)
+        const reg = await ctx.sh(
+          `for n in $(seq 1 ${perAttempt}); do grep -qiE 'Registered tunnel connection|Connection .*registered' ${shq(logFile)} && exit 0; sleep 1; done; exit 1`,
+        );
+        if (reg.code !== 0) {
+          last = (await (await ctx.sh(`cat ${shq(logFile)} 2>/dev/null`)).stdout()).trim();
+          await ctx.sh(`kill ${pid} 2>/dev/null || true`);
+          ctx.log.line(`attempt ${attempt}: got URL but no connection registration; retrying…`);
+          continue;
+        }
+        ctx.log.done(`public ${url} (registered)`);
         return {
           outputs: { url, pid, pidFile, log: logFile },
           effects: [
