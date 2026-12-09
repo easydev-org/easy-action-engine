@@ -27,6 +27,7 @@ import pipDef from "./plugins/pip.ts";
 import npmDef from "./plugins/npm.ts";
 import releaseDef from "./plugins/release.ts";
 import cacheDef from "./plugins/cache.ts";
+import artifactDef from "./plugins/artifact.ts";
 import serviceDef from "./plugins/service.ts";
 import serviceTunnelDef from "./plugins/service_tunnel.ts";
 import httpDef from "./plugins/http.ts";
@@ -52,6 +53,7 @@ export const builtin = {
   "core.assert": assertDef,
   "core.http": httpDef,
   "core.cache": cacheDef,
+  "core.artifact": artifactDef,
   "oci.push": pushDef,
   "oci.pull": pullDef,
   "docker.build": dockerDef,

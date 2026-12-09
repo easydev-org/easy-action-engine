@@ -3,7 +3,8 @@
 //
 //   easy-action-engine check  ci.ts            static validation (effect conflicts, empty phases)
 //   easy-action-engine plan   ci.ts            dry-run: print what WOULD run (no runners)
-//   easy-action-engine run    ci.ts [--targets a,b]   execute (via orchd REST — wired next)
+//   easy-action-engine run    ci.ts [--targets a,b]   execute on real runners (needs GHA_CONTROL: the
+//                                                     orchd control URL, set for you under orchestrate.yml)
 //
 // The plan file is `export default <Plan>`.
 

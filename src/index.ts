@@ -29,6 +29,7 @@ export const core = {
   assert: builtin["core.assert"],
   http: builtin["core.http"],
   cache: builtin["core.cache"],
+  artifact: builtin["core.artifact"],
 };
 export const oci = { push: builtin["oci.push"], pull: builtin["oci.pull"] };
 export const ghcr = { push: builtin["ghcr.push"], pull: builtin["ghcr.pull"] };

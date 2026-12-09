@@ -130,11 +130,27 @@ export class LocalBackend implements Backend {
         },
       },
       artifact: {
-        put: async () => {
-          throw new Error("artifact.put not supported by LocalBackend");
+        put: async (name, paths) => {
+          const dir = join("artifacts", name);
+          await mkdir(dir, { recursive: true });
+          let bytes = 0;
+          const { copyFile } = await import("node:fs/promises");
+          for (const p of paths) {
+            const dst = join(dir, p.split("/").pop() ?? "file");
+            await copyFile(p, dst);
+            bytes += (await stat(dst)).size;
+          }
+          return { name, bytes };
         },
-        get: async () => {
-          throw new Error("artifact.get not supported by LocalBackend");
+        get: async (name, dst) => {
+          const dir = join("artifacts", name);
+          const names = await readdir(dir).catch(() => {
+            throw new Error(`artifact.get: no local artifact '${name}'`);
+          });
+          const { copyFile } = await import("node:fs/promises");
+          await mkdir(dst, { recursive: true });
+          for (const f of names) await copyFile(join(dir, f), join(dst, f));
+          return { name, path: dst };
         },
       },
       secret: (name) => {

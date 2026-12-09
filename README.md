@@ -64,6 +64,7 @@ there is no Windows/macOS path).
 
 ```
 core.sh   core.file_write   core.checkout   core.download   core.assert   core.http   core.cache
+core.artifact
 python.script   python.pip_install
 node.script   node.npm
 bash.script
@@ -96,16 +97,20 @@ A step whose tool is absent on the runner is **SKIP**ped. Steps that **mutate th
 
 ## Status
 
-Working today: `plan`/`check`/`run`, 33 built-in steps (above), user plugins by file, typed `defineStep`,
-declared effects + conflict detection + capability probing, dry-run, the orchd REST backend (real runners)
-and the local backend, per-step e2e tests. `ci.ts` is this repo's own plan.
+Working today: `plan`/`check`/`run`, **32 built-in steps** (above), user plugins by file, typed `defineStep`,
+declared effects + conflict detection + platform/capability probing, dry-run, the orchd REST backend (real
+runners) and the local backend, artifact store, per-step e2e tests run on `ubuntu-26.04` + `ubuntu-26.04-arm`.
+`ci.ts` is this repo's own plan.
+
+Not exercised on hosted CI: `android.gradle` (deferred) and `qemu.boot` (needs `/dev/kvm` + the external
+`easy-hypervisor` binary, absent on hosted runners). Everything else runs for real on real runners.
 
 ## CLI
 
 ```sh
 npx tsx bin/easy-action-engine.ts check ci.ts                 # static validation (type + effect conflicts)
 npx tsx bin/easy-action-engine.ts plan  ci.ts                 # dry-run: print what WOULD run, no runners
-npx tsx bin/easy-action-engine.ts run   ci.ts --targets=linux # execute (orchd REST backend)
+npx tsx bin/easy-action-engine.ts run   ci.ts --targets=linux # execute on real runners (needs GHA_CONTROL)
 ```
 
 `check` and `plan` need no runner and no network.

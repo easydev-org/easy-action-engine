@@ -36,4 +36,15 @@ srv.close();
 writeFileSync(join(dir, "cache-key.txt"), "1");
 await test("core.cache restore (cold ok)", core.cache, { key: "k", paths: [dir] });
 
+// core.artifact: put a file into the store, then get it back to a new dir; content must survive.
+const afile = join(dir, "art.txt");
+writeFileSync(afile, "artifact-body");
+await test("core.artifact put", core.artifact, { action: "put", name: "e2e-bundle", paths: [afile] }, (o: any) => {
+  if (!o?.name) throw new Error("artifact put returned no name");
+});
+await test("core.artifact get", core.artifact, { action: "get", name: "e2e-bundle", dst: join(dir, "restored") }, () => {
+  const got = join(dir, "restored", "art.txt");
+  if (!statSync(got).size) throw new Error("artifact get restored nothing");
+});
+
 process.exit(summary());

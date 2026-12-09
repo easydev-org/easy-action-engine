@@ -18,6 +18,7 @@ import { Registry, parseRef } from "../oci.ts";
 import { mkdtemp, writeFile as writeFileBytes, readFile as readFileBytes, rm as rmQuiet, unlink as unlinkQuiet } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join as joinPath } from "node:path";
+import { readTree } from "../upload.ts";
 
 interface Child {
   jobname: string;
@@ -280,11 +281,37 @@ export class OrchdBackend implements Backend {
         },
       },
       artifact: {
-        put: async () => {
-          throw new Error("artifact.put not wired yet");
+        // A step's artifacts live in a local store on the ORCHESTRATOR host, under ./artifacts/<name>/.
+        // put: pull each runner path back over the agent (/get) into that store.
+        // get: push the store's files to the runner under `dst`.
+        put: async (name, paths) => {
+          log.step(`artifact put ${name}`);
+          let bytes = 0;
+          const dir = joinPath(process.cwd(), "artifacts", name);
+          const { mkdir, writeFile } = await import("node:fs/promises");
+          await mkdir(dir, { recursive: true });
+          for (const remote of paths) {
+            const r = await fetch(this.url("/get", { jobname, path: remote }));
+            if (!r.ok) throw new Error(`artifact.put ${remote}: HTTP ${r.status}`);
+            const buf = Buffer.from(await r.arrayBuffer());
+            await writeFile(joinPath(dir, remote.split("/").pop() ?? "file"), buf);
+            bytes += buf.length;
+          }
+          log.done(`${human(bytes)} → artifacts/${name}`);
+          return { name, bytes };
         },
-        get: async () => {
-          throw new Error("artifact.get not wired yet");
+        get: async (name, dst) => {
+          log.step(`artifact get ${name} → ${dst}`);
+          const dir = joinPath(process.cwd(), "artifacts", name);
+          const files = await readTree(dir).catch(() => {
+            throw new Error(`artifact.get: no local artifact '${name}' (run an artifact.put for it first)`);
+          });
+          if (!Object.keys(files).length) throw new Error(`artifact.get: artifact '${name}' is empty or missing`);
+          const upload: Record<string, Uint8Array> = {};
+          for (const [rel, data] of Object.entries(files)) upload[`${dst.replace(/\/$/, "")}/${rel}`] = data;
+          await this.put(jobname, upload);
+          log.done("restored");
+          return { name, path: dst };
         },
       },
       secret: (name) => {
