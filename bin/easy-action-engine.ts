@@ -70,6 +70,8 @@ if (cmd === "run") {
     ...(process.env.EAE_RUNNER ? { spawnTarget: process.env.EAE_RUNNER } : {}),
     ...(process.env.GITHUB_TOKEN ? { token: process.env.GITHUB_TOKEN } : {}),
     ...(upload ? { upload } : {}),
+    reuse: process.env.EAE_REUSE === "1" || process.env.EAE_REUSE === "true",
+    debug: process.env.GHA_DEBUG === "1" || process.env.GHA_DEBUG === "true",
   });
   try {
     const sum = await execute(p, backend, targets ? { targets } : {});

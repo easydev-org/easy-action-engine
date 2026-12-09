@@ -31,10 +31,18 @@ export interface OrchdOptions {
   upload?: Record<string, string | Uint8Array>; // files to put on each child before steps (repo dir, …)
   readyTimeoutSec?: number;
   token?: string; // GITHUB_TOKEN forwarded to steps (oci needs it)
+  /** Reuse a child runner across tasks of the same OS (an idle pool) instead of spawning per task. */
+  reuse?: boolean;
+  /** debug: on a task FAILURE, keep its runner alive and mark it `idle` (POST /state) instead of
+   *  finishing it, so a human can inspect the live machine with `ghactrl run --job <jobname>`. */
+  debug?: boolean;
 }
 
 export class OrchdBackend implements Backend {
   private children = new Map<string, Child>(); // key = guest|phase
+  private idle = new Map<string, Child[]>(); // os -> reusable children
+  private used = new Set<string>(); // jobnames currently leased by a guest|phase
+  private held = new Set<string>(); // debug: failed runners kept alive+idle (survive finishAll)
   private opts: Required<Pick<OrchdOptions, "control" | "spawnTarget" | "readyTimeoutSec">> & OrchdOptions;
 
   constructor(opts: OrchdOptions) {
@@ -45,10 +53,35 @@ export class OrchdBackend implements Backend {
     };
   }
 
+  /** Liveness: is the child's agent still connected? (cheap /agents membership test) */
+  private async alive(jobname: string): Promise<boolean> {
+    try {
+      const r = await fetch(this.url("/agents"));
+      if (!r.ok) return false;
+      const j = (await r.json()) as { agents?: { jobname: string }[] };
+      return (j.agents ?? []).some((a) => a.jobname === jobname);
+    } catch {
+      return false;
+    }
+  }
+
   private async childFor(key: string, guest: GuestSpec, phase: Phase): Promise<Child> {
     const have = this.children.get(key);
     if (have) return have;
-    const c = await this.spawn(guest.os || this.opts.spawnTarget);
+    const os = guest.os || this.opts.spawnTarget;
+    // REUSE: take an idle child for this OS if one is still alive.
+    if (this.opts.reuse) {
+      const pool = this.idle.get(os) ?? [];
+      while (pool.length) {
+        const c = pool.pop()!;
+        if (await this.alive(c.jobname)) {
+          this.children.set(key, c);
+          this.used.add(c.jobname);
+          return c;
+        }
+      }
+    }
+    const c = await this.spawn(os);
     await this.waitReady(c.jobname);
     // FAIL FAST: verify every capability this phase's steps declare, BEFORE running anything.
     await this.ensureCaps(c, guest, phase);
@@ -56,6 +89,7 @@ export class OrchdBackend implements Backend {
       await this.put(c.jobname, this.opts.upload);
     }
     this.children.set(key, c);
+    this.used.add(c.jobname);
     return c;
   }
 
@@ -313,8 +347,44 @@ export class OrchdBackend implements Backend {
     return out;
   }
 
+  async taskDone(guest: GuestSpec, ok: boolean): Promise<void> {
+    const os = guest.os || this.opts.spawnTarget;
+    const keys = [...this.children.keys()].filter((k) => k.startsWith(`${guest.name}|`));
+    for (const key of keys) {
+      const child = this.children.get(key)!;
+      this.children.delete(key);
+      this.used.delete(child.jobname);
+      if (!ok && this.opts.debug) {
+        // DEBUG: keep the FAILED runner alive and mark it idle, so a human can inspect it.
+        try {
+          await fetch(this.url("/state"), {
+            method: "POST",
+            headers: { "content-type": "application/json" },
+            body: JSON.stringify({ jobname: child.jobname, state: "idle" }),
+          });
+        } catch {
+          /* best effort */
+        }
+        this.held.add(child.jobname);
+        continue; // do NOT finish; leave the agent running
+      }
+      if (ok && this.opts.reuse && (await this.alive(child.jobname))) {
+        // RELEASE to the idle pool for a later task on the same OS (no re-spawn).
+        this.idle.set(os, [...(this.idle.get(os) ?? []), child]);
+        continue;
+      }
+      try {
+        await fetch(this.url("/finish", { jobname: child.jobname }), { method: "POST" });
+      } catch {
+        /* best effort */
+      }
+    }
+  }
+
   async finishAll(): Promise<void> {
-    for (const c of this.children.values()) {
+    const all = [...this.children.values(), ...[...this.idle.values()].flat()];
+    for (const c of all) {
+      if (this.held.has(c.jobname)) continue; // debug-held: leave it for the human
       try {
         await fetch(this.url("/finish", { jobname: c.jobname }), { method: "POST" });
       } catch {
@@ -322,5 +392,6 @@ export class OrchdBackend implements Backend {
       }
     }
     this.children.clear();
+    this.idle.clear();
   }
 }

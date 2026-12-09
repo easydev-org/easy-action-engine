@@ -80,7 +80,10 @@ function condLabel(c: Condition | undefined): string {
 export function printPlan(p: Plan, out = process.stdout): void {
   out.write(`\nplan ${p.name}\n`);
   for (const g of p.guests) {
-    out.write(`  task ${g.name}  (${g.os})${condLabel(g.when)}\n`);
+    const extra: string[] = [];
+    if (g.repeat && g.repeat > 1) extra.push(`x${g.repeat}`);
+    if (g.download?.length) extra.push(`↓${g.download.join(",")}`);
+    out.write(`  task ${g.name}  (${g.os})${extra.length ? " " + extra.join(" ") : ""}${condLabel(g.when)}\n`);
     for (const phase of ["build", "smoke"] as Phase[]) {
       if (g[phase].length === 0) continue;
       out.write(`    ${phase}:\n`);
@@ -103,6 +106,9 @@ export interface Backend {
   runStep(guest: GuestSpec, phase: Phase, step: StepInstance, resolvedInputs: unknown, ctx: StepContext): Promise<StepRun | void>;
   /** Optional: pull a task's declared `download` paths back after it finishes. Returns local paths. */
   afterTask?(guest: GuestSpec): Promise<string[]>;
+  /** Optional: a task finished (ok or not). The backend decides to finish, release to the idle pool,
+   *  or (debug) keep a FAILED runner alive+idle for inspection. */
+  taskDone?(guest: GuestSpec, ok: boolean): Promise<void>;
 }
 
 export interface RunSummary {
@@ -296,6 +302,13 @@ export async function execute(p: Plan, backend: Backend, opts: { targets?: strin
         for (const p of await backend.afterTask(gc)) downloads.push(p);
       } catch (e) {
         rootLog.step(`task ${g.name} — download failed: ${(e as Error).message}`);
+      }
+    }
+    if (backend.taskDone) {
+      try {
+        await backend.taskDone(gc, guestOk);
+      } catch (e) {
+        rootLog.step(`task ${gname} — taskDone: ${(e as Error).message}`);
       }
     }
     done.set(g.name, guestOk);
