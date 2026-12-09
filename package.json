@@ -1,0 +1,35 @@
+{
+  "name": "ghactrl-ci",
+  "version": "0.0.1",
+  "description": "Typed, plugin-first CI orchestration on top of ghactrl (Plan / Guest / Step, with declared side effects).",
+  "type": "module",
+  "bin": {
+    "ghactrl-ci": "bin/ghactrl-ci.ts"
+  },
+  "exports": {
+    ".": "./src/index.ts",
+    "./zod": "./src/zod.ts"
+  },
+  "files": [
+    "src",
+    "bin"
+  ],
+  "engines": {
+    "node": ">=22.6"
+  },
+  "scripts": {
+    "check": "tsx bin/ghactrl-ci.ts check",
+    "plan": "tsx bin/ghactrl-ci.ts plan",
+    "run": "tsx bin/ghactrl-ci.ts run",
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "zod": "^3.23.8"
+  },
+  "devDependencies": {
+    "@types/node": "^26.6.11",
+    "tsx": "^4.19.0",
+    "typescript": "^5.6.0"
+  },
+  "license": "MIT"
+}
