@@ -44,7 +44,13 @@ export class LocalBackend implements Backend {
     this.workOpt = opts.work ?? null;
     this.token = opts.token ?? process.env.GITHUB_TOKEN ?? "";
     this.env = { ...process.env, ...(opts.env ?? {}) } as Record<string, string>;
-    this.facts = {
+    this.facts = this.probeFacts();
+  }
+
+  /** Measure capabilities LIVE (called at construction and on every probeCaps) so a cap that only becomes
+   *  available mid-run — e.g. qemu installed by an earlier step — is seen. `kvm` = /dev/kvm exists. */
+  private probeFacts(): RunnerFacts {
+    return {
       os: process.platform === "darwin" ? "macos" : process.platform === "win32" ? "windows" : "linux",
       arch: process.arch === "x64" ? "amd64" : process.arch,
       caps: {
@@ -52,8 +58,8 @@ export class LocalBackend implements Backend {
         python: which("python3") || which("python"),
         node: which("node"),
         docker: which("docker"),
-        // kvm = the kernel exposes /dev/kvm AND qemu is installed (both needed to boot under KVM).
-        kvm: existsSync("/dev/kvm") && (which("qemu-system-x86_64") || which("qemu-system-aarch64")),
+        // kvm = the kernel exposes /dev/kvm. (The qemu BINARY is provided separately by qemu.install.)
+        kvm: existsSync("/dev/kvm"),
         git: which("git"),
         gh: which("gh"),
         buf: which("buf"),
@@ -70,6 +76,7 @@ export class LocalBackend implements Backend {
   }
 
   async probeCaps(_guest: GuestSpec): Promise<RunnerFacts> {
+    this.facts = this.probeFacts(); // re-measure so mid-run installs are reflected
     return this.facts;
   }
 
