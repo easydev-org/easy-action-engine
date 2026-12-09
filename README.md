@@ -74,20 +74,25 @@ service.start   service.tunnel
 qemu.install   qemu.boot
 ```
 
-## Tested on real runners, never on your machine
+## Tested on GitHub runners only — never on your machine
 
 Each built-in step has an **e2e test** (`test/*.test.ts`) that runs the *real* thing through the local
-backend — real shell, real filesystem, the native OCI client — not a mock. The suite is run by CI on
-**ephemeral GitHub runners** (`ubuntu-26.04` and `ubuntu-26.04-arm`), which is the only place the
-Linux-only steps (apt, sudo, docker, public tunnel) are meant to run:
+backend — real shell, real filesystem, the native OCI client — not a mock. The suite runs **exclusively on
+ephemeral GitHub runners** (`ubuntu-26.04` and `ubuntu-26.04-arm`), which is where the Linux-only steps
+(apt, sudo, docker, public tunnel) are meant to run.
+
+**The suite refuses to run off a CI runner.** If `GITHUB_ACTIONS` is not `true`, the harness exits with
+code 2 *before executing anything* — there is no override. So `npm test` on a laptop runs zero steps and
+cannot touch your packages. Tests are triggered only by CI:
 
 ```sh
-node --import tsx test/run-all.mjs   # run by .github/workflows/ci.yml on ubuntu-26.04 / -arm
+# push / open a PR  →  .github/workflows/ci.yml runs the suite on ubuntu-26.04 and ubuntu-26.04-arm
+gh workflow run ci.yml          # or trigger it by hand
 ```
 
-A step whose tool is absent is **SKIP**ped. Steps that **mutate the host** (e.g. `qemu.install` apt-installs
-packages, `service.tunnel` opens a public tunnel) are marked `hostMutation` and the harness **auto-skips**
-them unless `GITHUB_ACTIONS=true` — so `npm test` on a laptop can never apt-upgrade your packages.
+A step whose tool is absent on the runner is **SKIP**ped. Steps that **mutate the host** (e.g.
+`qemu.install` apt-installs packages, `service.tunnel` opens a public tunnel) are additionally marked
+`hostMutation` and are only ever executed on a throwaway runner.
 
 ## Status
 

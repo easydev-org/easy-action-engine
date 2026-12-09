@@ -1,11 +1,25 @@
 // E2E test harness. Runs ONE step through the LocalBackend (real shell, real fs, native oci) so we test
-// the actual behaviour, not a mock. A step whose `requires` is not met on this machine is SKIPPED (not
-// failed) — so the same suite runs green on a laptop and exercises everything on a GitHub runner.
+// the actual behaviour, not a mock.
+//
+// HARD RULE: the e2e suite runs ONLY on a GitHub Actions runner. Importing this module off a CI runner
+// aborts immediately (process.exit) — a developer machine must never execute a step, even a harmless one,
+// because a step can touch the host. There is no override flag: enforce it, don't rely on discipline.
 
 import { LocalBackend } from "../src/backend/local.ts";
 import type { StepDef, StepInstance } from "../src/step.ts";
 import type { GuestSpec } from "../src/plan.ts";
 import type { StepContext } from "../src/context.ts";
+
+if (process.env.GITHUB_ACTIONS !== "true") {
+  process.stderr.write(
+    "\n\x1b[31mREFUSING TO RUN E2E ON THIS HOST\x1b[0m\n" +
+      "The step e2e suite executes real steps (shell, apt, docker, tunnels). It runs ONLY on a GitHub\n" +
+      "Actions runner (GITHUB_ACTIONS=true). Nothing was executed on this machine.\n" +
+      "Run it via CI: push/pull-request, or `gh workflow run ci.yml`.\n\n",
+  );
+  process.exit(2);
+}
+
 export interface Result {
   status: "pass" | "fail" | "skip";
   ms: number;
@@ -20,13 +34,6 @@ const guest: GuestSpec = { name: "e2e", os: "linux", build: [], smoke: [] };
  *  step does not support this host's platform. */
 export async function runStep(def: StepDef, inputs: unknown): Promise<Result> {
   const t0 = Date.now();
-  // HOST-MUTATING steps (apt install, sudo, public tunnel) must NEVER run on a developer machine —
-  // only on an ephemeral CI runner. This is automatic (not an env opt-in): if we are not on GitHub
-  // Actions, refuse before touching the host. This is exactly the guard that should have stopped
-  // `qemu.install` from apt-upgrading a real laptop.
-  if (def.hostMutation && process.env.GITHUB_ACTIONS !== "true") {
-    return { status: "skip", ms: Date.now() - t0, error: `${def.type} mutates the host; only runs on a CI runner` };
-  }
   const inst = def(inputs as never) as StepInstance;
   try {
     const res = await backend.runStep(guest, "build", inst, inst.inputs, {} as StepContext);
