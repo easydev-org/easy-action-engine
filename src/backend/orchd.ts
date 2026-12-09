@@ -20,6 +20,14 @@ import { tmpdir } from "node:os";
 import { join as joinPath } from "node:path";
 import { readTree } from "../upload.ts";
 
+/** Normalize a probed GOOS ("darwin"/"linux"/"windows") or label to the platform vocabulary. */
+function normalizeOs(os: string): string {
+  const l = os.toLowerCase();
+  if (l === "darwin" || l === "macos" || l === "mac") return "macos";
+  if (l === "windows" || l === "win") return "windows";
+  return "linux";
+}
+
 interface Child {
   jobname: string;
   run_id?: number;
@@ -180,7 +188,7 @@ export class OrchdBackend implements Backend {
     const j = (await r.json()) as Record<string, unknown>;
     if (j.error) throw new Error(`probe ${jobname}: ${String(j.error)}`);
     return {
-      os: String(j.os ?? "linux"),
+      os: normalizeOs(String(j.os ?? "linux")),
       arch: String(j.arch ?? "amd64"),
       caps: {
         python: !!j.python,
