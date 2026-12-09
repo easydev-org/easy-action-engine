@@ -238,7 +238,7 @@ export class OrchdBackend implements Backend {
       dryRun: false,
       work: ".",
       runner,
-      sh: (cmd, opts) => this.execShell(jobname, cmd, opts?.onLine ?? (() => {})),
+      sh: (cmd, opts) => this.execShell(jobname, cmd, opts?.onLine ?? (() => {}), runner.os),
       fs: {
         read: async (p) => Buffer.from(await this.readFile(jobname, p)),
         write: async (p, data) => {
@@ -356,11 +356,17 @@ export class OrchdBackend implements Backend {
     return Buffer.from(r.output.join("").trim(), "base64");
   }
 
-  /** Public so the context factory (below) can reuse the same /run plumbing. */
-  async execShell(jobname: string, cmd: string, onLine: (l: string) => void): Promise<ShResult> {
+  /** Public so the context factory (below) can reuse the same /run plumbing. On Linux the child runs the
+   *  line in its default shell; on Windows/macOS we force `bash -lc` (Git Bash is present on GH runners)
+   *  so the SAME bash-syntax command works on every hosted runner. */
+  async execShell(jobname: string, cmd: string, onLine: (l: string) => void, os = "linux"): Promise<ShResult> {
     const out: string[] = [];
+    const body =
+      os === "linux"
+        ? { shell: cmd }
+        : { argv: ["bash", "-lc", cmd] }; // portable: Git Bash on Windows, /bin/bash on macOS
     const r = await this.run(jobname, {
-      shell: cmd,
+      ...body,
       timeout: 3600,
       env: this.opts.token ? [`GITHUB_TOKEN=${this.opts.token}`] : [],
     });
