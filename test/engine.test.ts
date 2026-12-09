@@ -41,13 +41,27 @@ const plain = defineStep({
 });
 
 class FakeBackend implements Backend {
+  /** If set, probeCaps throws this (simulates "runner never became ready"). */
+  probeError?: string;
+  /** Tracks peak concurrency across runStep calls. */
+  live = 0;
+  peak = 0;
+  stepDelayMs = 0;
   constructor(private caps: Record<string, boolean>) {}
   async probeCaps(_g: GuestSpec): Promise<RunnerFacts> {
+    if (this.probeError) throw new Error(this.probeError);
     return { os: "linux", arch: "amd64", caps: this.caps };
   }
   async runStep(_g: GuestSpec, _p: Phase, step: StepInstance): Promise<StepRun> {
-    const out = await step.def.run({} as StepContext, step.inputs as never);
-    return { outputs: out as unknown };
+    this.live += 1;
+    this.peak = Math.max(this.peak, this.live);
+    try {
+      if (this.stepDelayMs) await new Promise((r) => setTimeout(r, this.stepDelayMs));
+      const out = await step.def.run({} as StepContext, step.inputs as never);
+      return { outputs: out as unknown };
+    } finally {
+      this.live -= 1;
+    }
   }
 }
 
@@ -113,6 +127,44 @@ async function main() {
     if (order.indexOf("t.good") > order.indexOf("t.child")) fail(`parent must run before child, got ${order.join(",")}`);
     if (!order.includes("t.child")) fail("child should run after a successful parent");
     process.stdout.write(`PASS  .after(): successful parent -> child runs in order (${order.join(",")})\n`);
+  }
+
+  // 4) DEFECT 1 (issue #18): a probe that FAILS (runner never ready) must FAIL the task, not skip it,
+  //    and an all-skip run must NOT be green.
+  {
+    const b = new FakeBackend({ bash: true });
+    b.probeError = "fetch failed";
+    const p4 = plan("probe-fail");
+    p4.guest("a", "ubuntu-26.04").build().step(needKvm({}));
+    p4.guest("b", "ubuntu-26.04").build().step(needKvm({}));
+    const s5 = await execute(p4, b);
+    if (s5.ok) fail("a probe failure must make the run FAIL, not report ok (false green)");
+    if (s5.skippedTasks.length !== 0) fail(`probe failures must NOT be in skippedTasks, got ${JSON.stringify(s5.skippedTasks)}`);
+    if (s5.failedTasks.length !== 2) fail(`both tasks should be in failedTasks, got ${JSON.stringify(s5.failedTasks)}`);
+    process.stdout.write(`PASS  probe failure -> task FAILED (failedTasks: ${s5.failedTasks.join(",")}), run not ok\n`);
+  }
+
+  // 5) DEFECT 1b: a run where EVERY task is skipped must not be green.
+  {
+    const p5 = plan("all-skip");
+    p5.guest("a", "ubuntu-26.04").build().step(needKvm({}));
+    p5.guest("b", "ubuntu-26.04").build().step(needKvm({}));
+    const s6 = await execute(p5, new FakeBackend({ kvm: false, bash: true }));
+    if (s6.ok) fail("an all-skipped run must NOT be ok (nothing ran)");
+    process.stdout.write(`PASS  all-skipped run -> not ok (skipped: ${s6.skippedTasks.join(",")})\n`);
+  }
+
+  // 6) DEFECT 2 (issue #18): concurrency cap — never more than EAE_MAX_RUNNERS child runners at once.
+  {
+    const b = new FakeBackend({ bash: true });
+    b.stepDelayMs = 30;
+    const p6 = plan("cap");
+    for (let i = 0; i < 10; i++) p6.guest(`g${i}`, "ubuntu-26.04").build().step(plain({}));
+    const s7 = await execute(p6, b, { maxConcurrent: 3 });
+    if (!s7.ok) fail("capped run should still succeed");
+    if (b.peak > 3) fail(`peak concurrency ${b.peak} exceeded the cap of 3`);
+    if (b.peak < 2) fail(`expected some parallelism, peak=${b.peak}`);
+    process.stdout.write(`PASS  concurrency cap: peak=${b.peak} <= 3 across 10 guests\n`);
   }
 
   process.exit(failed ? 1 : 0);

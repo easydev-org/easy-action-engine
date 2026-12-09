@@ -72,17 +72,25 @@ export async function runIfOrchestrated(plan: Plan, opts: RunOptions = {}): Prom
   });
   try {
     const sum = await execute(plan, backend, targets ? { targets } : {});
-    if (sum.effects.length) {
-      console.log("\neffects this run:");
-      for (const e of sum.effects) console.log(`  ${e.guest}/${e.phase}/${e.step}: ${e.effect}`);
-    }
-    console.log(sum.ok ? "\nok" : "\nFAILED");
+    reportSummary(sum);
     if (!sum.ok) process.exitCode = 1;
     return sum.ok;
   } finally {
     await backend.finishAll();
   }
 }
+
+/** Print the run summary: effects, skipped tasks, probe-failed tasks, and the verdict. */
+function reportSummary(sum: import("./engine.ts").RunSummary): void {
+  if (sum.effects.length) {
+    console.log("\neffects this run:");
+    for (const e of sum.effects) console.log(`  ${e.guest}/${e.phase}/${e.step}: ${e.effect}`);
+  }
+  if (sum.skippedTasks.length) console.log(`\nskipped tasks: ${sum.skippedTasks.join(", ")}`);
+  if (sum.failedTasks?.length) console.log(`\nprobe-failed tasks (runner never ready): ${sum.failedTasks.join(", ")}`);
+  console.log(sum.ok ? "\nok" : "\nFAILED");
+}
+
 
 /**
  * Run a plan ON THE CURRENT MACHINE (the runner the workflow itself runs on), not by spawning children.
@@ -102,11 +110,7 @@ export async function runLocal(plan: Plan, opts: { targets?: string[]; log?: imp
   const resolved = resolveTargets(plan, names);
   const backend = new LocalBackend(process.env.GITHUB_TOKEN ? { token: process.env.GITHUB_TOKEN } : {});
   const sum = await execute(plan, backend, resolved ? { targets: resolved } : {});
-  if (sum.effects.length) {
-    console.log("\neffects this run:");
-    for (const e of sum.effects) console.log(`  ${e.guest}/${e.phase}/${e.step}: ${e.effect}`);
-  }
-  console.log(sum.ok ? "\nok" : "\nFAILED");
+  reportSummary(sum);
   if (!sum.ok) process.exitCode = 1;
   return sum.ok;
 }

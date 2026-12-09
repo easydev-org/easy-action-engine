@@ -152,6 +152,9 @@ export interface RunSummary {
   effects: { guest: string; phase: Phase; step: string; effect: string }[];
   skipped: { guest: string; phase: Phase; step: string }[];
   skippedTasks: string[];
+  /** Tasks that failed because a capability probe could not complete (runner never ready / infra), as
+   *  opposed to `skippedTasks` where the capability was genuinely absent. */
+  failedTasks: string[];
   downloads: string[];
 }
 
@@ -287,12 +290,24 @@ function guestDeps(g: GuestSpec, guests: GuestSpec[]): Set<string> {
 
 /** Execute: tasks form a DAG (parallel when independent, ordered by cross-task Refs). Within a task,
  *  steps run in order; a task whose `when` is false is skipped without spawning a runner. */
-export async function execute(p: Plan, backend: Backend, opts: { targets?: string[]; log?: StepLogger } = {}): Promise<RunSummary> {
+export async function execute(
+  p: Plan,
+  backend: Backend,
+  opts: { targets?: string[]; log?: StepLogger; maxConcurrent?: number } = {},
+): Promise<RunSummary> {
   const rootLog = opts.log ?? makeLogger("");
+  // CONCURRENCY CAP: never spawn more than this many child runners at once (GitHub runner quota is small;
+  // a 79-guest plan that spawns all at once queues them and they never become ready). Env EAE_MAX_RUNNERS,
+  // else opts.maxConcurrent, else 0 = unlimited.
+  const envMax = Number(process.env.EAE_MAX_RUNNERS ?? "");
+  const maxConcurrent = opts.maxConcurrent ?? (Number.isFinite(envMax) && envMax > 0 ? envMax : 0);
   const guests = opts.targets ? p.guests.filter((g) => opts.targets!.includes(g.name)) : p.guests;
   const effects: RunSummary["effects"] = [];
   const skipped: RunSummary["skipped"] = [];
   const skippedTasks: string[] = [];
+  const failedTasks: string[] = [];
+  // A run where every task was skipped (nothing actually ran) must not report ok — that is a false green.
+  let anyRan = false;
   const downloads: string[] = [];
   const outputs = new Map<string, unknown>();
   const done = new Map<string, boolean>();
@@ -309,6 +324,8 @@ export async function execute(p: Plan, backend: Backend, opts: { targets?: strin
     // CAPABILITY PRE-CHECK (engine layer): if the target lacks a cap the task's steps require (kvm, docker,
     // python, …), the whole task is "condition not met" and is SKIPPED — no step runs, not a failure.
     // This is the same idea as probing for python/node: a task that cannot possibly run is skipped.
+    // BUT: a probe that FAILS (runner never became ready, fetch failed, quota) is a transient INFRA
+    // condition, NOT "capability absent" — that must FAIL the task, never silently skip it (false green).
     if (backend.probeCaps) {
       const need = new Set<string>();
       for (const phase of ["build", "smoke"] as Phase[]) {
@@ -319,10 +336,11 @@ export async function execute(p: Plan, backend: Backend, opts: { targets?: strin
         try {
           facts = await backend.probeCaps(g);
         } catch (e) {
-          rootLog.step(`task ${g.name} — capability probe failed: ${(e as Error).message}; skipped`);
-          skippedTasks.push(g.name);
-          done.set(g.name, true);
-          return true;
+          rootLog.step(`task ${g.name} — capability probe FAILED: ${(e as Error).message}; task failed`);
+          failedTasks.push(g.name);
+          done.set(g.name, false);
+          ok = false;
+          return false;
         }
         const missing = [...need].filter((r) => facts.caps[r] === false);
         if (missing.length) {
@@ -333,6 +351,7 @@ export async function execute(p: Plan, backend: Backend, opts: { targets?: strin
         }
       }
     }
+    anyRan = true;
     let guestOk = true;
     // A shallow clone with a distinct name so the backend gives THIS copy its own runner.
     const gc: GuestSpec = { ...g, name: gname };
@@ -398,42 +417,72 @@ export async function execute(p: Plan, backend: Backend, opts: { targets?: strin
   const pending = new Set(guests.map((g) => g.name));
   const running = new Map<string, Promise<unknown>>();
   const byName = new Map(guests.map((g) => [g.name, g]));
+  // Live count of child runners currently in flight (repeat copies count individually) for the cap.
+  let inFlight = 0;
+  const launch = (name: string, g: GuestSpec): void => {
+    const copies = Math.max(1, g.repeat ?? 1);
+    inFlight += copies;
+    if (copies === 1) {
+      running.set(
+        name,
+        runGuest(g).finally(() => {
+          inFlight -= 1;
+          running.delete(name);
+        }),
+      );
+    } else {
+      const p = Promise.all(Array.from({ length: copies }, (_, i) => runGuest(g, i + 1))).then((rs) => {
+        if (rs.some((r) => !r)) ok = false;
+      });
+      running.set(
+        name,
+        p.finally(() => {
+          inFlight -= copies;
+          running.delete(name);
+        }),
+      );
+    }
+  };
+
   while (pending.size || running.size) {
+    // Launch every ready guest whose deps are satisfied, up to the concurrency cap.
     for (const name of [...pending]) {
+      if (maxConcurrent > 0 && inFlight >= maxConcurrent) break;
       const g = byName.get(name)!;
-      if ([...guestDeps(g, guests)].every((d) => done.has(d))) {
-        pending.delete(name);
-        // Skip if an explicit `after` dependency finished but did NOT succeed (mirrors `needs` semantics:
-        // a failed prerequisite skips the dependent task instead of running it).
-        const failedDep = (g.after ?? []).some((d) => done.get(d) === false);
-        if (failedDep) {
-          rootLog.step(`task ${g.name} — skipped: a dependency (${(g.after ?? []).filter((d) => done.get(d) === false).join(", ")}) failed`);
-          skippedTasks.push(g.name);
-          done.set(g.name, false);
-          continue;
-        }
-        const copies = Math.max(1, g.repeat ?? 1);
-        if (copies === 1) {
-          running.set(name, runGuest(g).finally(() => running.delete(name)));
-        } else {
-          // repeat>1: N copies in parallel, each its own runner; `done` requires ALL to succeed.
-          const p = Promise.all(Array.from({ length: copies }, (_, i) => runGuest(g, i + 1))).then((rs) => {
-            if (rs.some((r) => !r)) ok = false;
-          });
-          running.set(name, p.finally(() => running.delete(name)));
-        }
+      if (![...guestDeps(g, guests)].every((d) => done.has(d))) continue;
+      pending.delete(name);
+      // Skip if an explicit `after` dependency finished but did NOT succeed (mirrors `needs` semantics:
+      // a failed prerequisite skips the dependent task instead of running it).
+      const failedDep = (g.after ?? []).some((d) => done.get(d) === false);
+      if (failedDep) {
+        rootLog.step(`task ${g.name} — skipped: a dependency (${(g.after ?? []).filter((d) => done.get(d) === false).join(", ")}) failed`);
+        skippedTasks.push(g.name);
+        done.set(g.name, false);
+        continue;
       }
+      launch(name, g);
     }
     if (running.size === 0) {
+      // No runnable head (a cycle or an unreachable dep): force the remaining ones in a serial wave so
+      // the run terminates instead of hanging. Respect the cap per launch.
       for (const name of [...pending]) {
         pending.delete(name);
+        while (maxConcurrent > 0 && inFlight >= maxConcurrent) await Promise.race(running.values());
         await runGuest(byName.get(name)!);
       }
       break;
     }
     await Promise.race(running.values());
   }
-  return { ok, effects, skipped, skippedTasks, downloads };
+  // FALSE-GREEN GUARD: if every selected task was skipped (and none actually ran), the run is NOT ok —
+  // nothing ran. A genuine all-skip (all `when` false, or an all-capability-missing selection) is still a
+  // real condition, but a workflow that "succeeds" while doing nothing is exactly the bug being guarded.
+  // We only fail when nothing ran AND at least one task was skipped (not an empty selection).
+  if (!anyRan && guests.length > 0 && skippedTasks.length > 0) {
+    rootLog.step(`all ${guests.length} task(s) were skipped — nothing ran; treating as FAILED (not a green run)`);
+    ok = false;
+  }
+  return { ok, effects, skipped, skippedTasks, failedTasks, downloads };
 }
 
 function sleep(ms: number): Promise<void> {
