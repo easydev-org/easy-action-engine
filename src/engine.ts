@@ -1,9 +1,10 @@
 // The ENGINE: validate a Plan, print a dry-run, or execute it — deriving order and parallelism itself.
-// A step instance carries its definition and its zod-validated inputs, so static validation can read
-// the DECLARED effects directly (no guessing).
+// Steps run sequentially within a phase; a `Ref` input is resolved from the outputs of the step that
+// produced it (which also orders them), and `.stepIf(cond)` skips a step when its condition is false.
 
-import type { Plan, Phase, GuestSpec } from "./plan.ts";
-import type { StepInstance } from "./step.ts";
+import type { Plan, Phase, GuestSpec, PlannedStep } from "./plan.ts";
+import type { StepInstance, Ref, Condition } from "./step.ts";
+import { isRef } from "./step.ts";
 import { effectKey, describeEffect } from "./effects.ts";
 import type { EffectDecl } from "./effects.ts";
 import type { StepContext } from "./context.ts";
@@ -17,6 +18,9 @@ export interface Problem {
   message: string;
 }
 
+// Conditions carry a private symbol; re-declare the shape we check (kept in sync with step.ts).
+const COND = Symbol.for("ghactrl.cond");
+
 function declsOf(s: StepInstance): EffectDecl[] {
   const fx = s.def.effects;
   if (!fx) return [];
@@ -27,21 +31,20 @@ function declsOf(s: StepInstance): EffectDecl[] {
   }
 }
 
-/** Static validation: effect conflicts (same oci tag / port / artifact produced twice in a phase). */
+/** Static validation: effect conflicts (same oci tag / port / artifact / branch produced twice). */
 export function validate(p: Plan): Problem[] {
   const problems: Problem[] = [];
   for (const g of p.guests) {
     for (const phase of ["build", "smoke"] as Phase[]) {
       const seen = new Map<string, string>();
-      for (const s of g[phase]) {
-        for (const d of declsOf(s)) {
+      for (const ps of g[phase]) {
+        for (const d of declsOf(ps.step)) {
           const k = effectKey(d);
           if (!k) continue;
-          const prev = seen.get(k);
-          if (prev !== undefined) {
-            problems.push({ guest: g.name, phase, step: s.type, message: `effect conflict: ${describeEffect(d)} already produced above` });
+          if (seen.has(k)) {
+            problems.push({ guest: g.name, phase, step: ps.step.type, message: `effect conflict: ${describeEffect(d)} already produced above` });
           } else {
-            seen.set(k, s.type);
+            seen.set(k, ps.step.type);
           }
         }
       }
@@ -50,17 +53,30 @@ export function validate(p: Plan): Problem[] {
   return problems;
 }
 
+function condLabel(c: Condition | undefined): string {
+  if (c === undefined) return "";
+  if (typeof c === "boolean") return c ? "" : "  [never]";
+  if (isRef(c)) return `  [if ${c.field}]`;
+  const cc = c as Record<symbol, unknown>;
+  if (cc[COND]) {
+    const k = (c as { kind: string }).kind;
+    if (k === "not") return `  [if not …]`;
+    if (k === "equals") return `  [if … == value]`;
+  }
+  return "  [if …]";
+}
+
 /** Dry-run report: what this plan WOULD do, with no runners. */
 export function printPlan(p: Plan, out = process.stdout): void {
   out.write(`\nplan ${p.name}\n`);
   for (const g of p.guests) {
-    out.write(`  guest ${g.name}\n`);
+    out.write(`  guest ${g.name}  (${g.os})\n`);
     for (const phase of ["build", "smoke"] as Phase[]) {
       if (g[phase].length === 0) continue;
       out.write(`    ${phase}:\n`);
-      for (const s of g[phase]) {
-        out.write(`      • ${s.type}\n`);
-        for (const d of declsOf(s)) out.write(`          ↳ ${describeEffect(d)}\n`);
+      for (const ps of g[phase]) {
+        out.write(`      • ${ps.step.type}${condLabel(ps.when)}\n`);
+        for (const d of declsOf(ps.step)) out.write(`          ↳ ${describeEffect(d)}\n`);
       }
     }
   }
@@ -68,44 +84,97 @@ export function printPlan(p: Plan, out = process.stdout): void {
   out.write("\n");
 }
 
+export interface StepRun {
+  outputs?: unknown;
+  effects?: { kind: string }[];
+}
+
 export interface Backend {
-  runStep(guest: GuestSpec, phase: Phase, step: StepInstance, ctx: StepContext): Promise<unknown>;
+  /** Run ONE step with RESOLVED inputs. Returns its outputs/effects (or throws on failure). */
+  runStep(guest: GuestSpec, phase: Phase, step: StepInstance, resolvedInputs: unknown, ctx: StepContext): Promise<StepRun | void>;
 }
 
 export interface RunSummary {
   ok: boolean;
   effects: { guest: string; phase: Phase; step: string; effect: string }[];
+  skipped: { guest: string; phase: Phase; step: string }[];
 }
 
-/** Execute a plan: guests in parallel, build then smoke within a guest. The backend places steps on
- *  runners (orchd REST); a dry-run backend just reports. */
+/** Deep-resolve Refs inside a step's inputs against the per-guest output store. */
+function resolveInputs(value: unknown, outputs: Map<string, unknown>): unknown {
+  if (isRef(value)) {
+    if (!outputs.has(value.step)) throw new Error(`ref to unproduced step ${value.step}.${value.field}`);
+    const out = outputs.get(value.step) as Record<string, unknown> | undefined;
+    return out ? out[value.field] : undefined;
+  }
+  if (Array.isArray(value)) return value.map((v) => resolveInputs(v, outputs));
+  if (value && typeof value === "object") {
+    const o: Record<string, unknown> = {};
+    for (const [k, v] of Object.entries(value)) o[k] = resolveInputs(v, outputs);
+    return o;
+  }
+  return value;
+}
+
+/** Is a condition true given the outputs so far? */
+function evalCondition(c: Condition | undefined, outputs: Map<string, unknown>): boolean {
+  if (c === undefined) return true;
+  if (typeof c === "boolean") return c;
+  if (isRef(c)) {
+    const v = resolveInputs(c, outputs);
+    return Boolean(v);
+  }
+  const cc = c as Record<symbol, unknown>;
+  if (cc[COND]) {
+    const kind = (c as { kind: string }).kind;
+    if (kind === "equals") {
+      const e = c as { ref: Ref<unknown>; value: unknown };
+      return resolveInputs(e.ref, outputs) === e.value;
+    }
+    if (kind === "not") {
+      const e = c as { inner: Condition };
+      return !evalCondition(e.inner, outputs);
+    }
+  }
+  return false;
+}
+
+/** Execute a plan: guests in parallel, steps in order within a guest's build→smoke. */
 export async function execute(p: Plan, backend: Backend, opts: { targets?: string[]; log?: StepLogger } = {}): Promise<RunSummary> {
   const rootLog = opts.log ?? makeLogger("");
   const guests = opts.targets ? p.guests.filter((g) => opts.targets!.includes(g.name)) : p.guests;
   const effects: RunSummary["effects"] = [];
+  const skipped: RunSummary["skipped"] = [];
   let ok = true;
 
   await Promise.all(
     guests.map(async (g) => {
+      const outputs = new Map<string, unknown>(); // stepId -> its outputs
       for (const phase of ["build", "smoke"] as Phase[]) {
         if (g[phase].length === 0) continue;
         rootLog.step(`${g.name} ▸ ${phase}`);
         const stepLog = makeLogger("    ");
-        for (const s of g[phase]) {
+        for (const ps of g[phase] as PlannedStep[]) {
           const ctx = makeDryContext(stepLog);
+          if (!evalCondition(ps.when, outputs)) {
+            stepLog.line(`⤼ ${ps.step.type} (condition false, skipped)`);
+            skipped.push({ guest: g.name, phase, step: ps.step.type });
+            continue;
+          }
           try {
-            const res = await backend.runStep(g, phase, s, ctx);
-            const effs = (res as { effects?: { kind: string }[] } | undefined)?.effects ?? [];
-            for (const e of effs) effects.push({ guest: g.name, phase, step: s.type, effect: e.kind });
+            const resolved = resolveInputs(ps.step.inputs, outputs);
+            const res = await backend.runStep(g, phase, ps.step, resolved, ctx);
+            if (res?.outputs !== undefined) outputs.set(ps.step.id, res.outputs);
+            for (const e of (res?.effects ?? [])) effects.push({ guest: g.name, phase, step: ps.step.type, effect: e.kind });
           } catch (err) {
             ok = false;
-            stepLog.line(`✗ ${s.type}: ${(err as Error).message}`);
+            stepLog.line(`✗ ${ps.step.type}: ${(err as Error).message}`);
           }
         }
       }
     }),
   );
-  return { ok, effects };
+  return { ok, effects, skipped };
 }
 
 function makeDryContext(log: StepLogger): StepContext {

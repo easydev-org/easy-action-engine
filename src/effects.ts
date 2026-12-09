@@ -19,6 +19,8 @@ export type EffectDecl =
   | { kind: "artifact.get"; name: string }
   | { kind: "server.listen"; port: number; proto: "http" | "tcp" } // publish a live service (relay proxy)
   | { kind: "file.write"; path: string }
+  | { kind: "git.push"; branch: string; remote?: string }          // push a branch (cleanup: delete it)
+  | { kind: "pr.open"; head: string; base?: string }              // open/update a pull request
   | { kind: "net.egress"; host?: string }                          // outbound network
   | { kind: "secret.read"; name: string }
   | { kind: "opaque"; note: string };                              // arbitrary code (sh/py): unknowable
@@ -31,11 +33,13 @@ export type Effect =
   | { kind: "artifact.get"; name: string }
   | { kind: "server.listen"; port: number; proto: "http" | "tcp"; url?: string }
   | { kind: "file.write"; path: string; bytes?: number }
+  | { kind: "git.push"; branch: string; remote?: string }
+  | { kind: "pr.open"; head: string; base?: string; url?: string }
   | { kind: "net.egress"; host?: string }
   | { kind: "secret.read"; name: string }
   | { kind: "opaque"; note: string };
 
-/** Key used to detect "two steps produce the same thing" (same oci tag / same port / same artifact). */
+/** Key used to detect "two steps produce the same thing" (same oci tag / port / artifact / branch). */
 export function effectKey(e: EffectDecl): string | null {
   switch (e.kind) {
     case "oci.push":
@@ -46,6 +50,10 @@ export function effectKey(e: EffectDecl): string | null {
       return `artifact.put:${e.name}`;
     case "file.write":
       return `file.write:${e.path}`;
+    case "git.push":
+      return `git.push:${e.branch}`;
+    case "pr.open":
+      return `pr.open:${e.head}`;
     default:
       return null;
   }
@@ -66,6 +74,10 @@ export function describeEffect(e: EffectDecl | Effect): string {
       return `serve     :${e.port}/${e.proto}` + ("url" in e && e.url ? `  → ${e.url}` : "");
     case "file.write":
       return `write     ${e.path}`;
+    case "git.push":
+      return `branch    ${e.branch}`;
+    case "pr.open":
+      return `pr        ${e.head} → ${e.base ?? "main"}` + ("url" in e && e.url ? `  ${e.url}` : "");
     case "net.egress":
       return `network   ${e.host ?? "(any outbound)"}`;
     case "secret.read":

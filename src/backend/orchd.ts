@@ -8,7 +8,7 @@
 // that phase, finish at the end. Steps stay thin — they only ever see `ctx`; the mapping to REST lives
 // here, so a future "run locally" backend is the same interface.
 
-import type { Backend } from "../engine.ts";
+import type { Backend, StepRun } from "../engine.ts";
 import type { Phase, GuestSpec } from "../plan.ts";
 import type { StepInstance } from "../step.ts";
 import type { StepContext, ShResult, RunnerFacts } from "../context.ts";
@@ -104,13 +104,18 @@ export class OrchdBackend implements Backend {
 
   // ---- Backend ----
 
-  async runStep(guest: GuestSpec, phase: Phase, step: StepInstance, _ctx: StepContext): Promise<unknown> {
+  async runStep(guest: GuestSpec, phase: Phase, step: StepInstance, resolvedInputs: unknown, _ctx: StepContext): Promise<StepRun | void> {
     const key = `${guest.name}|${phase}`;
     const child = await this.childFor(key, guest, phase);
     const caps = await this.probe(child.jobname);
     const ctx = this.makeContext(child.jobname, step, caps);
-    // Run the step; a step may return plain outputs or { outputs, effects }.
-    return await step.def.run(ctx, step.inputs);
+    // Run the step with RESOLVED inputs; a step returns plain outputs or { outputs, effects }.
+    const r = await step.def.run(ctx, resolvedInputs as never);
+    if (r && typeof r === "object" && "outputs" in (r as object) && "effects" in (r as object)) {
+      const rr = r as { outputs: unknown; effects: { kind: string }[] };
+      return { outputs: rr.outputs, effects: rr.effects };
+    }
+    return { outputs: r as unknown };
   }
 
   private async probe(jobname: string): Promise<RunnerFacts> {
@@ -144,8 +149,14 @@ export class OrchdBackend implements Backend {
       sh: (cmd, opts) => this.execShell(jobname, cmd, opts?.onLine ?? (() => {})),
       fs: {
         read: async (p) => Buffer.from(await this.readFile(jobname, p)),
-        write: async () => {
-          throw new Error("fs.write is not wired to /run yet (use sh)");
+        write: async (p, data) => {
+          const buf = typeof data === "string" ? Buffer.from(data) : data;
+          // mkdir -p the parent + base64-decode into place, one /run (binary-safe).
+          const b64 = Buffer.from(buf).toString("base64");
+          const r = await this.run(jobname, {
+            shell: `mkdir -p "$(dirname ${shellQ(p)})" && printf %s ${shellQ(b64)} | base64 -d > ${shellQ(p)}`,
+          });
+          if (!r.ok) throw new Error(`fs.write ${p}: ${r.error ?? "exit " + r.exit}`);
         },
         exists: async (p) => (await this.run(jobname, { shell: `test -e ${shellQ(p)}` })).ok,
         list: async (p) => (await this.run(jobname, { shell: `ls -1 ${shellQ(p)}` })).output,

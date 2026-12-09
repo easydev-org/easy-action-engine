@@ -4,29 +4,37 @@
 //   export default plan("easy-vm")
 //     .guest("alpine-minimal")
 //       .build()
-//         .step(disk({ distro: "alpine" }))
-//         .step(oci.push({ src: "evm/alpine.raw.zst", ref: "ghcr.io/me/vm:alpine-disk" }))
-//       .smoke()
-//         .step(boot({ kernel: "microvm-bzImage", append: "...", assert: ["vda"] }))
-//     .guest("nixos-minimal").build().step(...).smoke().step(...)
-//     .preset("linux", ["alpine-minimal", "nixos-minimal"]);
+//         .step(checkout({ repo: "me/proto" }))
+//         .step(git.changed({ paths: ["**/*.proto"] }))           // -> outputs {changed}
+//         .stepIf(git.changed.ref("changed"), buf.generate({...})) // run ONLY if protos changed
+//       .smoke().step(boot({...}))
+//     .preset("linux", ["alpine-minimal"]);
 //
 // The builder does NOT describe runners, DAG edges, or parallelism — the ENGINE derives those (build
-// before smoke; each guest independent → parallel). `.build(...)`/`.smoke(...)` still accept steps
-// inline (array form) as a shorthand for `.build().step(a).step(b)`.
+// before smoke; each guest independent → parallel; a step consuming a ref depends on its producer).
 
-import type { StepInstance } from "./step.ts";
+import type { StepInstance, Condition } from "./step.ts";
 
 export type Phase = "build" | "smoke";
+
+/** One planned step with an optional runtime condition (`.stepIf`). */
+export interface PlannedStep {
+  step: StepInstance;
+  when?: Condition;
+}
 
 export interface GuestSpec {
   name: string;
   os: string; // runner label for this guest (default ubuntu-latest)
-  build: StepInstance[];
-  smoke: StepInstance[];
+  build: PlannedStep[];
+  smoke: PlannedStep[];
 }
 
-// Phase builder: you are inside a guest's `build` or `smoke`. `.step()` adds a step (chainable);
+function toPlanned(steps: StepInstance[]): PlannedStep[] {
+  return steps.map((s) => ({ step: s }));
+}
+
+// Phase builder: you are inside a guest's `build` or `smoke`. `.step()`/`.stepIf()` add steps (chainable);
 // `.smoke()` switches to smoke; `.guest()`/`.preset()` leave the guest.
 export class PhaseBuilder {
   constructor(
@@ -37,36 +45,39 @@ export class PhaseBuilder {
 
   /** Add one or more steps to the current phase. Chainable. */
   step(...steps: StepInstance[]): this {
-    this._guest[this._phase].push(...steps);
+    this._guest[this._phase].push(...toPlanned(steps));
+    return this;
+  }
+
+  /** Add steps that run ONLY when `cond` is true at runtime (e.g. `git.changed.ref("changed")`). */
+  stepIf(cond: Condition, ...steps: StepInstance[]): this {
+    for (const step of steps) this._guest[this._phase].push({ step, when: cond });
     return this;
   }
 
   /** Switch to the smoke phase (still inside this guest). */
   smoke(...steps: StepInstance[]): PhaseBuilder {
     this._phase = "smoke";
-    if (steps.length) this._guest.smoke.push(...steps);
+    if (steps.length) this._guest.smoke.push(...toPlanned(steps));
     return this;
   }
 
-  /** Switch back to the build phase (rare; lets you interleave). */
+  /** Switch back to the build phase. */
   build(...steps: StepInstance[]): PhaseBuilder {
     this._phase = "build";
-    if (steps.length) this._guest.build.push(...steps);
+    if (steps.length) this._guest.build.push(...toPlanned(steps));
     return this;
   }
 
-  /** Start another guest (leaves this one). */
   guest(name: string, os = "ubuntu-latest"): GuestBuilder {
     return this._plan.guest(name, os);
   }
 
-  /** Define a preset (leaves this guest). */
   preset(name: string, guests: string[]): Plan {
     return this._plan.preset(name, guests);
   }
 }
 
-// Guest builder: you have named a guest but not chosen a phase. `.build()`/`.smoke()` open a phase.
 export class GuestBuilder {
   constructor(
     private readonly _plan: Plan,
