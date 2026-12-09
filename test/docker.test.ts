@@ -23,7 +23,7 @@ if (!hasDocker()) {
 const dir = mkdtempSync(join(tmpdir(), "eae-docker-"));
 writeFileSync(join(dir, "Dockerfile"), "FROM alpine:3.20\nRUN echo hi > /hi\nCMD [\"cat\", \"/hi\"]\n");
 await test("docker.build builds an image", docker.build, { action: "build", image: "eae-e2e:1", dir });
-await test("service.start runs nginx", service.start, { image: "nginx:alpine", port: 18080, health: "curl -fsS http://localhost:18080/ >/dev/null" });
+await test("service.start runs nginx", service.start, { image: "nginx:alpine", port: 18080, containerPort: 80 });
 await test("core.http against the service", core.http, { url: "http://localhost:18080/", expectStatus: 200, retries: 3 });
 // best-effort cleanup
 try {

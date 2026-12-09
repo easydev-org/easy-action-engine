@@ -17,8 +17,8 @@ export default defineStep({
   outputs: z.object({ urls: z.array(z.string()) }),
   effects: (i) =>
     i.action === "upload"
-      ? [{ kind: "artifact.put", name: `${i.tag}` }, { kind: "net.egress", host: "uploads.github.com" }]
-      : [{ kind: "artifact.get", name: `${i.tag}` }, { kind: "net.egress", host: "github.com" }],
+      ? [{ kind: "artifact.put", name: `${i.tag}` }, { kind: "net.egress", host: "uploads.github.com" }, { kind: "secret.read", name: i.tokenEnv ?? "GH_TOKEN" }]
+      : [{ kind: "artifact.get", name: `${i.tag}` }, { kind: "net.egress", host: "github.com" }, { kind: "secret.read", name: i.tokenEnv ?? "GH_TOKEN" }],
   requires: ["gh"],
   async run(ctx, i) {
     ctx.log.step(`release ${i.action} ${i.tag}`);

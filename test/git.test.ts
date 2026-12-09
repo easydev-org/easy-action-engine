@@ -1,9 +1,9 @@
-// E2E: git.* / github.* / proto. Uses a throwaway git repo. github.pr_open / github.release need a token
-// + a real remote, so they SKIP unless EAE_E2E_GITHUB=1 and GITHUB_TOKEN is set (run on a runner).
+// E2E: git.changed + core.checkout. (git.commit / github.* live in github.test.ts: they push to the
+// real repo and need a write token.) Uses a throwaway git repo.
 import { test, summary } from "./harness.ts";
-import { git } from "../src/index.ts";
+import { git, core } from "../src/index.ts";
 import { execSync } from "node:child_process";
-import { mkdtempSync, writeFileSync } from "node:fs";
+import { mkdtempSync, writeFileSync, existsSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -24,13 +24,12 @@ await test("git.changed detects changed files (HEAD^)", git.changed, { paths: ["
 });
 process.chdir(old);
 
-// git.commit needs a pushable remote; SKIP unless a token is present.
-if (process.env.GITHUB_TOKEN && process.env.EAE_E2E_GITHUB === "1") {
-  await test("git.commit creates a branch + push", git.commit, {
-    dir: repo, branch: "e2e-test-branch", message: "e2e", tokenEnv: "GITHUB_TOKEN",
-  });
-} else {
-  process.stdout.write("\x1b[33mSKIP\x1b[0m  git.commit (set EAE_E2E_GITHUB=1 + GITHUB_TOKEN + GH_TOKEN to run)\n");
-}
+// core.checkout: clone a small public repo (real git clone over https).
+const cdir = mkdtempSync(join(tmpdir(), "eae-co-"));
+await test("core.checkout clones a public repo", core.checkout, {
+  repo: "easydev-org/easy-action-engine", ref: "main", dir: join(cdir, "co"), depth: 1,
+}, () => {
+  if (!existsSync(join(cdir, "co", "package.json"))) throw new Error("checkout did not produce package.json");
+});
 
 process.exit(summary());

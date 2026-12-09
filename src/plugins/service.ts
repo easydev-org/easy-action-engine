@@ -7,7 +7,10 @@ export default defineStep({
   type: "service.start",
   inputs: z.object({
     image: z.string(),
-    port: z.number(), // container port exposed to the host
+    // PORT ON THE HOST that is published (and the port the default healthcheck probes).
+    port: z.number(),
+    // PORT INSIDE THE CONTAINER that `port` maps to (e.g. nginx listens on 80). Defaults to `port`.
+    containerPort: z.number().optional(),
     env: z.record(z.string()).default({}),
     args: z.array(z.string()).default([]), // extra `docker run` args after the image
     health: z.string().optional(), // a host-side shell check (retried) e.g. "curl -fsS localhost:PORT"
@@ -18,24 +21,26 @@ export default defineStep({
   requires: ["docker"],
   async run(ctx, i) {
     const name = i.name ?? `eae-svc-${Date.now()}`;
-    ctx.log.step(`service ${i.image} :${i.port}`);
+    const cport = i.containerPort ?? i.port;
+    ctx.log.step(`service ${i.image} :${i.port}->${cport}`);
     if (ctx.dryRun) return { url: `http://localhost:${i.port}`, name };
     const envs = Object.entries(i.env ?? {}).map(([k, v]) => `-e ${shq(k)}=${shq(v)}`).join(" ");
     const extra = (i.args ?? []).map(shq).join(" ");
     const run = await ctx.sh(
-      `docker run -d --rm --name ${shq(name)} -p ${i.port}:${i.port} ${envs} ${shq(i.image)} ${extra}`.trim(),
+      `docker run -d --rm --name ${shq(name)} -p ${i.port}:${cport} ${envs} ${shq(i.image)} ${extra}`.trim(),
       { onLine: (l) => ctx.log.line(l) },
     );
     if (run.code !== 0) throw new Error(`service start failed (${run.code})`);
-    // Wait for health (default: tcp port reachable) up to ~60s.
-    const check = i.health ?? `curl -fsS http://localhost:${i.port}/ >/dev/null 2>&1 || (exec 3<>/dev/tcp/127.0.0.1/${i.port})`;
+    // Wait for health (default: HTTP GET the HOST port) up to ~90s. Dump the container log on failure.
+    const check = i.health ?? `curl -fsS http://localhost:${i.port}/ >/dev/null 2>&1`;
     const wait = await ctx.sh(
-      `for n in $(seq 1 30); do ${check} && exit 0; sleep 2; done; echo "service not healthy" >&2; exit 1`,
+      `for n in $(seq 1 45); do ${check} && exit 0; sleep 2; done; exit 1`,
       { onLine: (l) => ctx.log.line(l) },
     );
     if (wait.code !== 0) {
-      await ctx.sh(`docker stop ${shq(name)} || true`);
-      throw new Error(`service ${i.image} did not become healthy`);
+      await ctx.sh(`docker logs --tail 40 ${shq(name)} 2>&1 || true`, { onLine: (l) => ctx.log.line(l) });
+      await ctx.sh(`docker rm -f ${shq(name)} 2>/dev/null || true`);
+      throw new Error(`service ${i.image} did not become healthy on :${i.port}`);
     }
     ctx.log.done(`up on :${i.port}`);
     return { outputs: { url: `http://localhost:${i.port}`, name }, effects: [{ kind: "server.listen", port: i.port, proto: "http" }] };

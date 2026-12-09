@@ -15,7 +15,7 @@ export default defineStep({
     tokenEnv: z.string().default("GH_TOKEN"),
   }),
   outputs: z.object({ branch: z.string(), committed: z.boolean() }),
-  effects: (i) => [{ kind: "git.push", branch: i.branch }],
+  effects: (i) => [{ kind: "git.push", branch: i.branch }, { kind: "secret.read", name: i.tokenEnv ?? "GH_TOKEN" }],
   requires: ["git"],
   async run(ctx, i) {
     ctx.log.step(`commit → ${i.branch}`);

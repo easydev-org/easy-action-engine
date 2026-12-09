@@ -18,27 +18,43 @@ jobs:
   e2e:
     runs-on: ubuntu-26.04
     timeout-minutes: 40
+    permissions:
+      contents: write       # git.commit / github.pr_open push a scratch branch + PR
+      pull-requests: write
+      packages: write       # oci.push/ghcr.push e2e write a scratch package to ghcr
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with: { node-version: '22' }
       - run: npm ci
       - run: npx tsc --noEmit
+      - name: install buf (for proto.buf_generate e2e)
+        run: |
+          curl -fsSL https://github.com/bufbuild/buf/releases/latest/download/buf-Linux-x86_64 -o /usr/local/bin/buf
+          chmod +x /usr/local/bin/buf
       - name: e2e steps
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: node --import tsx test/run-all.mjs
 
   # Same suite on arm64 Linux (the other runner we build for).
   e2e-arm:
     runs-on: ubuntu-26.04-arm
     timeout-minutes: 40
+    permissions:
+      contents: read
+      packages: write
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with: { node-version: '22' }
       - run: npm ci
       - run: npx tsc --noEmit
+      - name: install buf (for proto.buf_generate e2e)
+        run: |
+          curl -fsSL https://github.com/bufbuild/buf/releases/latest/download/buf-Linux-aarch64 -o /usr/local/bin/buf
+          chmod +x /usr/local/bin/buf
       - name: e2e steps (arm64)
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
