@@ -12,10 +12,14 @@ export default defineStep({
   }),
   outputs: z.object({ code: z.number() }),
   effects: (i) => [{ kind: "file.write", path: `${i.dir ?? "."}/build` }],
-  requires: ["java"],
+  requires: [], // checked per tool below (mvn vs gradle)
   async run(ctx, i) {
     ctx.log.step(`${i.tool} ${(i.tasks ?? []).join(" ")} (${i.dir ?? "."})`);
     if (ctx.dryRun) return { code: 0 };
+    // Capability: fail clearly (and let the test harness SKIP) if the chosen tool is absent.
+    const bin = i.tool === "gradle" ? "gradle" : "mvn";
+    const have = await ctx.sh(`command -v ${bin} >/dev/null 2>&1`);
+    if (have.code !== 0) throw new Error(`local runner lacks capability: ${bin} (step java.build)`);
     const t = (i.tasks ?? ["build"]).map(shq).join(" ");
     const cmd =
       i.tool === "gradle"

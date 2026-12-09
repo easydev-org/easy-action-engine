@@ -26,7 +26,8 @@ export default defineStep({
     // prefer uv when available (fast); it may not be on windows runners, fall back to pip.
     const cmd =
       `${pre}(command -v uv >/dev/null 2>&1 && uv pip install --system ${target} 2>/dev/null) || ` +
-      `${py} -m pip install --quiet ${up} ${idx} ${target}`;
+      `${py} -m pip install --quiet --break-system-packages ${up} ${idx} ${target} || ` +
+      `${py} -m pip install --quiet --user ${up} ${idx} ${target}`;
     const r = await ctx.sh(cmd, { onLine: (l) => ctx.log.line(l) });
     if (r.code !== 0) throw new Error(`pip install failed (${r.code})`);
     ctx.log.done("installed");

@@ -10,19 +10,33 @@ export default defineStep({
   type: "git.changed",
   inputs: z.object({
     paths: z.array(z.string()).default(["**/*.proto"]), // git pathspecs (a single file is fine)
-    against: z.string().default("origin/main"),
+    // "event" (default) = diff since the triggering event (push BEFORE/PR merge-base/HEAD^);
+    // or an explicit ref like "origin/main", "HEAD~3", a tag.
+    against: z.string().default("event"),
   }),
   outputs: z.object({ changed: z.boolean(), files: z.array(z.string()) }),
   effects: () => [],
   requires: ["git"],
   async run(ctx, i) {
     const specs = (i.paths ?? ["**/*.proto"]).map((p) => `'${p.replace(/'/g, `'\\''`)}'`).join(" ");
-    const base = i.against ?? "origin/main";
+    const env = (globalThis as { process?: { env: Record<string, string | undefined> } }).process?.env ?? {};
+    let base = i.against ?? "event";
+    if (base === "event") {
+      const ev = env.GITHUB_EVENT_NAME ?? "";
+      if (ev === "pull_request" || ev === "pull_request_target") {
+        const b = env.GITHUB_BASE_REF || "main";
+        base = `$(git merge-base origin/${b} HEAD 2>/dev/null || echo origin/${b})`;
+      } else if (ev === "push" && env.GITHUB_EVENT_BEFORE && !/^0+$/.test(env.GITHUB_EVENT_BEFORE)) {
+        base = env.GITHUB_EVENT_BEFORE;
+      } else {
+        base = "$(git rev-parse HEAD^ 2>/dev/null || echo HEAD)";
+      }
+    }
     ctx.log.step(`git changed? ${specs} (vs ${base})`);
     if (ctx.dryRun) return { changed: true, files: [] };
-    // Union of three sources; `|| true` so a missing base ref (shallow clone) does not abort.
+    // Union of diffs; `|| true` so a missing base ref (shallow clone / root commit) does not abort.
     const cmd =
-      `{ git diff --name-only ${base}...HEAD -- ${specs} 2>/dev/null || true; ` +
+      `L=${base}; { git diff --name-only $L..HEAD -- ${specs} 2>/dev/null || true; ` +
       `git diff --name-only -- ${specs} 2>/dev/null || true; ` +
       `git diff --cached --name-only -- ${specs} 2>/dev/null || true; ` +
       `git ls-files --others --exclude-standard -- ${specs} 2>/dev/null || true; } | sort -u`;

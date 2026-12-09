@@ -31,6 +31,7 @@ export const core = {
   cache: builtin["core.cache"],
 };
 export const oci = { push: builtin["oci.push"], pull: builtin["oci.pull"] };
+export const ghcr = { push: builtin["ghcr.push"], pull: builtin["ghcr.pull"] };
 export const docker = { build: builtin["docker.build"] };
 export const proto = { buf_generate: builtin["proto.buf_generate"] };
 export const git = { changed: builtin["git.changed"], commit: builtin["git.commit"] };
@@ -38,6 +39,12 @@ export const python = { pip_install: builtin["python.pip_install"], script: buil
 export const node = { npm: builtin["node.npm"], script: builtin["node.script"] };
 export const github = { pr_open: builtin["github.pr_open"], release: builtin["github.release"] };
 export const service = { start: builtin["service.start"] };
+export const go = { build: builtin["go.build"] };
+export const rust = { cargo: builtin["rust.cargo"] };
+export const java = { build: builtin["java.build"] };
+export const dotnet = { build: builtin["dotnet.build"] };
+export const android = { gradle: builtin["android.gradle"] };
+export const k8s = { kubectl: builtin["k8s.kubectl"] };
 export const qemu = { boot: builtin["qemu.boot"] };
 
 export const bash = { script: builtin["bash.script"] };

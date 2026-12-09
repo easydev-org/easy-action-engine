@@ -1,0 +1,43 @@
+name: ci
+
+# easy-action-engine's own CI: runs the repo's ci.ts (checks + e2e) through the gha-runner orchestrator.
+# A dedicated plain job ALSO runs the local e2e suite directly, so a step regression is caught even if
+# the orchestrator path breaks. Both share the same test/*.test.ts.
+on:
+  push:
+    branches-ignore: ['ci/**']
+  pull_request:
+    branches-ignore: ['ci/**']
+  workflow_dispatch:
+    inputs:
+      targets: { description: "all | checks | e2e", required: false, default: e2e }
+
+jobs:
+  # Fast, direct: typecheck + the local e2e suite (docker/buf/etc SKIP if absent on THIS runner).
+  unit:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: '22' }
+      - run: npm ci
+      - run: npx tsc --noEmit
+      - name: e2e steps (docker/buf/dotnet/java available on ubuntu-latest)
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: node --import tsx test/run-all.mjs
+
+  # Full: drive ci.ts through the orchestrator (proves the engine end-to-end on real child runners).
+  orchestrate:
+    if: github.event_name == 'workflow_dispatch'
+    permissions:
+      actions: write
+      contents: read
+      packages: write
+    uses: easydev-org/gha-runner/.github/workflows/orchestrate.yml@main
+    with:
+      path: .
+      entry: ci.ts
+      targets: ${{ github.event.inputs.targets || 'e2e' }}
+    secrets: inherit

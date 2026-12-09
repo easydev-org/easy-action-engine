@@ -13,7 +13,7 @@ import { makeLogger } from "../logger.ts";
 import { Registry, parseRef } from "../oci.ts";
 import { mkdir, readFile, writeFile, stat, readdir } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, dirname } from "node:path";
 
 export interface LocalOptions {
   work?: string; // working dir for sh/fs (default: process.cwd())
@@ -31,13 +31,16 @@ function which(bin: string): boolean {
 }
 
 export class LocalBackend implements Backend {
-  private work: string;
+  private workOpt: string | null = null;
+  private get work(): string {
+    return this.workOpt ?? process.cwd();
+  }
   private token: string;
   private env: Record<string, string>;
   private facts: RunnerFacts;
 
   constructor(opts: LocalOptions = {}) {
-    this.work = opts.work ?? process.cwd();
+    this.workOpt = opts.work ?? null;
     this.token = opts.token ?? process.env.GITHUB_TOKEN ?? "";
     this.env = { ...process.env, ...(opts.env ?? {}) } as Record<string, string>;
     this.facts = {
@@ -55,6 +58,8 @@ export class LocalBackend implements Backend {
         cargo: which("cargo"),
         go: which("go"),
         java: which("java"),
+        mvn: which("mvn"),
+        gradle: which("gradle"),
         dotnet: which("dotnet"),
         kubectl: which("kubectl"),
         oci: true,
@@ -90,7 +95,7 @@ export class LocalBackend implements Backend {
       fs: {
         read: (p) => readFile(p),
         write: async (p, d) => {
-          await mkdir(join(p, ".."), { recursive: true });
+          await mkdir(dirname(p), { recursive: true });
           await writeFile(p, d as never);
         },
         exists: async (p) => {

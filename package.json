@@ -21,7 +21,8 @@
     "check": "tsx bin/easy-action-engine.ts check",
     "plan": "tsx bin/easy-action-engine.ts plan",
     "run": "tsx bin/easy-action-engine.ts run",
-    "typecheck": "tsc --noEmit"
+    "typecheck": "tsc --noEmit",
+    "test": "node --import tsx test/run-all.mjs"
   },
   "dependencies": {
     "zod": "^3.23.8"
