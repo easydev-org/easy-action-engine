@@ -10,7 +10,7 @@ import path from "node:path";
 import type { StepDef } from "./step.ts";
 
 import shDef from "./plugins/sh.ts";
-import scriptDef from "./plugins/script.ts";
+import { pythonScript, nodeScript, bashScript, pwshScript } from "./plugins/script.ts";
 import pushDef from "./plugins/oci_push.ts";
 import pullDef from "./plugins/oci_pull.ts";
 import bootDef from "./plugins/boot.ts";
@@ -29,12 +29,22 @@ import releaseDef from "./plugins/release.ts";
 import cacheDef from "./plugins/cache.ts";
 import serviceDef from "./plugins/service.ts";
 import httpDef from "./plugins/http.ts";
-import setupDef from "./plugins/setup.ts";
+import goBuildDef from "./plugins/go_build.ts";
+import rustCargoDef from "./plugins/rust_cargo.ts";
+import ghcrPushDef from "./plugins/ghcr_push.ts";
+import ghcrPullDef from "./plugins/ghcr_pull.ts";
+import javaBuildDef from "./plugins/java_build.ts";
+import dotnetBuildDef from "./plugins/dotnet_build.ts";
+import androidGradleDef from "./plugins/android_gradle.ts";
+import k8sKubectlDef from "./plugins/k8s_kubectl.ts";
 
 /** Every built-in plugin, keyed by its namespaced `type`. */
 export const builtin = {
   "core.sh": shDef,
-  "core.script": scriptDef,
+  "python.script": pythonScript,
+  "node.script": nodeScript,
+  "bash.script": bashScript,
+  "pwsh.script": pwshScript,
   "core.file_write": fileWriteDef,
   "core.checkout": checkoutDef,
   "core.download": downloadDef,
@@ -47,13 +57,20 @@ export const builtin = {
   "proto.buf_generate": bufGenerateDef,
   "git.changed": gitChangedDef,
   "git.commit": gitCommitDef,
-  "pr.open": prOpenDef,
+  "github.pr_open": prOpenDef,
   "python.pip_install": pipDef,
   "node.npm": npmDef,
-  "release.asset": releaseDef,
+  "github.release": releaseDef,
   "service.start": serviceDef,
-  "toolchain.setup": setupDef,
-  "vm.boot": bootDef,
+  "go.build": goBuildDef,
+  "rust.cargo": rustCargoDef,
+  "ghcr.push": ghcrPushDef,
+  "ghcr.pull": ghcrPullDef,
+  "java.build": javaBuildDef,
+  "dotnet.build": dotnetBuildDef,
+  "android.gradle": androidGradleDef,
+  "k8s.kubectl": k8sKubectlDef,
+  "qemu.boot": bootDef,
 } as const;
 
 /** Load a plugin from a file path (relative to cwd or absolute). Returns its default StepDef. */

@@ -4,7 +4,7 @@ import { z } from "../zod.ts";
 import { defineStep } from "../step.ts";
 
 export default defineStep({
-  type: "pr.open",
+  type: "github.pr_open",
   inputs: z.object({
     base: z.string().default("main"),
     head: z.string(),

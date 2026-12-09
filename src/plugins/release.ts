@@ -3,7 +3,7 @@ import { z } from "../zod.ts";
 import { defineStep } from "../step.ts";
 
 export default defineStep({
-  type: "release.asset",
+  type: "github.release",
   inputs: z.object({
     action: z.enum(["upload", "download"]),
     repo: z.string().default(""), // owner/name; default: current repo (gh infers)

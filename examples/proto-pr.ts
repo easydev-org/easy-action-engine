@@ -8,7 +8,7 @@
 //   on:
 //     push:         { branches-ignore: ['ci/**'] }
 //     pull_request: { branches-ignore: ['ci/**'] }
-import { plan, core, git, pr, proto, changed, ciBranch, currentBranch } from "easy-action-engine";
+import { plan, core, git, github, proto, changed, ciBranch, currentBranch } from "easy-action-engine";
 
 const src = currentBranch();          // the branch this run is on (from GITHUB_*) 
 const ci = ciBranch(src);             // "ci/<src>" — deterministic
@@ -21,6 +21,6 @@ export default plan("proto-gen")
       .step(core.checkout({ repo: "me/api", ref: src }))
       .step(proto.buf_generate({ template: "buf.gen.yaml" }))
       .step(git.commit({ branch: ci, message: "chore: regenerate protobuf" }))   // pushes ci/<src>
-      .step(pr.open({ base: src, head: ci, title: "chore: regenerate protobuf" })) // opens/reuses PR
+      .step(github.pr_open({ base: src, head: ci, title: "chore: regenerate protobuf" })) // opens/reuses PR
 
   .preset("all", ["regen"]);
