@@ -1,4 +1,5 @@
 // The ENGINE: validate a Plan, print a dry-run, or execute it — deriving order and parallelism itself.
+import { spawnSync } from "node:child_process";
 //
 // CONDITIONS LIVE ON TASKS (guests), not on steps. A step is an ordered unit of work on a runner; "does
 // this whole task run?" is a task-level question, and a skipped task spawns no runner at all. A task's
@@ -64,7 +65,12 @@ function condLabel(c: Condition | undefined): string {
   if (cc[COND]) {
     const k = (c as { kind: string }).kind;
     if (k === "includes") return `  [if … includes ${(c as { needle: string }).needle}]`;
-    if (k === "equals") return `  [if … == value]`;
+    if (k === "changed") return `  [if changed: ${(c as { paths: string[] }).paths.join(" ")}]`;
+    if (k === "equals") {
+      const e = c as { ref: Ref<unknown>; value: unknown };
+      if (e.value === true) return `  [if ${e.ref.field}]`;
+      return `  [if ${e.ref.field} == ${JSON.stringify(e.value)}]`;
+    }
     if (k === "not") return `  [if not …]`;
   }
   return "  [if …]";
@@ -119,7 +125,7 @@ function resolveInputs(value: unknown, outputs: Map<string, unknown>): unknown {
   return value;
 }
 
-function evalCondition(c: Condition | undefined, outputs: Map<string, unknown>): boolean {
+async function evalCondition(c: Condition | undefined, outputs: Map<string, unknown>): Promise<boolean> {
   if (c === undefined) return true;
   if (typeof c === "boolean") return c;
   if (isRef(c)) return Boolean(resolveInputs(c, outputs));
@@ -136,9 +142,72 @@ function evalCondition(c: Condition | undefined, outputs: Map<string, unknown>):
       if (Array.isArray(v)) return v.map(String).includes(e.needle);
       return typeof v === "string" && v.includes(e.needle);
     }
-    if (kind === "not") return !evalCondition((c as { inner: Condition }).inner, outputs);
+    if (kind === "changed") {
+      const e = c as { paths: string[]; base?: string; since?: string };
+      return gitPathsChanged(e.paths, e.base, e.since);
+    }
+    if (kind === "not") return !(await evalCondition((c as { inner: Condition }).inner, outputs));
   }
   return false;
+}
+
+/** Local git check in the orchestrator's working tree: did any path change since the EVENT? Read-only,
+ *  no runner. Picks ONE diff range by GITHUB_EVENT_NAME unless base/since is given. */
+function gitPathsChanged(paths: string[], base?: string, since?: string): boolean {
+
+  const run = (cmd: string) => {
+    const r = spawnSync("bash", ["-lc", cmd], { encoding: "utf8" });
+    return { out: (r.stdout ?? "").trim(), ok: r.status === 0 };
+  };
+  const spec = paths.map((p) => `'${p.replace(/'/g, `'\\''`)}'`).join(" ");
+  const env = process.env;
+  const ev = env.GITHUB_EVENT_NAME ?? "";
+
+  // Resolve the diff RANGE (from..to). `from` empty means "the root commit".
+  let from = "";
+  let to = "HEAD";
+  if (since) {
+    from = since;
+  } else if (base) {
+    // PR-style: diff against the merge base of the base ref and HEAD.
+    const mb = run(`git merge-base origin/${base} HEAD 2>/dev/null || git merge-base ${base} HEAD 2>/dev/null`);
+    from = mb.ok && mb.out ? mb.out : base;
+  } else if (ev === "pull_request" || ev === "pull_request_target") {
+    const b = env.GITHUB_BASE_REF || "main";
+    const mb = run(`git merge-base origin/${b} HEAD 2>/dev/null || git merge-base ${b} HEAD 2>/dev/null`);
+    from = mb.ok && mb.out ? mb.out : `origin/${b}`;
+  } else if (ev === "push") {
+    const before = env.GITHUB_EVENT_BEFORE;
+    if (before && !/^0+$/.test(before)) {
+      from = before; // exact pushed range
+    } else {
+      // new branch or unknown before: compare to parent of HEAD
+      const p = run("git rev-parse HEAD^ 2>/dev/null");
+      from = p.ok && p.out ? p.out : "";
+    }
+    to = env.GITHUB_SHA || "HEAD";
+  } else if (ev === "create" || ev === "workflow_dispatch" || ev === "") {
+    // manual / new branch: HEAD^..HEAD, or root..HEAD if first commit
+    const p = run("git rev-parse HEAD^ 2>/dev/null");
+    from = p.ok && p.out ? p.out : "";
+  }
+
+  // Build the diff command; handle the root-commit case and a possibly-missing `from`.
+  let range: string;
+  if (from) {
+    range = `${from}..${to}`;
+  } else {
+    range = `--root ${to}`; // diff the root commit against nothing
+  }
+  let { out, ok } = run(`git diff --name-only ${range} -- ${spec} 2>/dev/null`);
+  if (!ok) {
+    // Fallback: shallow clone may lack `from`; compare the working tree + staged + untracked instead.
+    const a = run(`git diff --name-only -- ${spec} 2>/dev/null || true`).out;
+    const b = run(`git diff --cached --name-only -- ${spec} 2>/dev/null || true`).out;
+    const c = run(`git ls-files --others --exclude-standard -- ${spec} 2>/dev/null || true`).out;
+    out = [a, b, c].filter(Boolean).join("\n");
+  }
+  return out.length > 0;
 }
 
 function guestOfStep(guests: GuestSpec[], stepId: string): string | undefined {
@@ -178,7 +247,7 @@ export async function execute(p: Plan, backend: Backend, opts: { targets?: strin
   let ok = true;
 
   async function runGuest(g: GuestSpec): Promise<void> {
-    if (!evalCondition(g.when, outputs)) {
+    if (!(await evalCondition(g.when, outputs))) {
       rootLog.step(`task ${g.name} — condition false, skipped`);
       skippedTasks.push(g.name);
       done.set(g.name, true);

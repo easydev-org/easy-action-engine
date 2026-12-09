@@ -1,19 +1,24 @@
 name: ci
 
-# The business repo's ONE workflow. It hands this folder (ci.ts + package.json) to the reusable
-# orchestrate workflow, which runs the engine. Entry is ci.ts -> the workflow runs it with tsx.
+# The business repo's ONE workflow. Triggers on push AND pull_request, but IGNORES ci/** so the branch
+# CI itself creates (ci/<src>) never re-triggers CI. It hands this folder (ci.ts + package.json) to the
+# reusable orchestrate workflow, which runs the engine (entry ci.ts).
 
 on:
+  push:
+    branches-ignore: ['ci/**']        # CI-generated branches must NOT trigger CI (no loops)
+  pull_request:
+    branches-ignore: ['ci/**']
   workflow_dispatch:
     inputs:
-      targets: { description: "all | guest | a,b", required: false, default: all }
-      debug:   { description: "true = keep a FAILED guest's runner alive+idle for inspection", required: false, default: 'false' }
+      targets: { description: "all | task | a,b", required: false, default: all }
+      debug:   { description: "true = keep a FAILED task's runner alive+idle", required: false, default: 'false' }
 
 jobs:
   ci:
     permissions:
       actions: write
-      contents: read
+      contents: write     # git.commit pushes ci/<src>; pr.open opens a PR
       packages: write
     uses: easydev-org/gha-runner/.github/workflows/orchestrate.yml@main
     with:
@@ -21,4 +26,4 @@ jobs:
       entry: ci.ts
       targets: ${{ github.event.inputs.targets || 'all' }}
       debug: ${{ github.event.inputs.debug || 'false' }}
-    secrets: inherit
+    secrets: inherit      # RUNNERS_APP_PRIVATE_KEY / GHACTRL_OPERATOR_KEY (+ your GH_TOKEN)

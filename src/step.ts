@@ -26,11 +26,36 @@ export type Condition =
   | Ref<boolean>
   | { readonly [COND]: true; readonly kind: "equals"; ref: Ref<unknown>; value: unknown }
   | { readonly [COND]: true; readonly kind: "includes"; ref: Ref<unknown>; needle: string }
+  | { readonly [COND]: true; readonly kind: "changed"; paths: string[]; base?: string; since?: string }
   | { readonly [COND]: true; readonly kind: "not"; inner: Condition };
 const COND = Symbol.for("ghactrl.cond");
 
 /** Condition machinery is read by the engine; export the symbol so both agree. */
 export const CONDITION = COND;
+
+/** LOCAL predicate: did any of `paths` change? Evaluated by the ENGINE in the orchestrator's working
+ *  tree (where the repo is checked out) - NO runner, NO detect task. `changed(["api/proto/**"])`
+ *  in a `.when(...)` gates the whole task on the proto diff. */
+/** LOCAL predicate: did any of `paths` change "since the event that triggered this run"?
+ *  Evaluated by the ENGINE in the orchestrator's working tree - NO runner, NO detect task. The diff
+ *  range is chosen by the GitHub event (override with `base`/`since`):
+ *    push              -> GITHUB_EVENT_BEFORE..GITHUB_SHA (or HEAD^..HEAD)
+ *    pull_request      -> merge-base(origin/base, HEAD)..HEAD
+ *    tag               -> previous tag..HEAD
+ *    workflow_dispatch -> HEAD^..HEAD (or `since`)
+ *  `changed(["api/proto/**"])` in `.when(...)` gates the whole task on that diff. */
+export function changed(
+  paths: string[] = ["**/*.proto"],
+  opts: { base?: string; since?: string } = {},
+): Condition {
+  return {
+    [COND]: true,
+    kind: "changed",
+    paths,
+    ...(opts.base !== undefined ? { base: opts.base } : {}),
+    ...(opts.since !== undefined ? { since: opts.since } : {}),
+  };
+}
 
 export function truthy(ref: Ref<unknown>): Condition {
   return ref as unknown as Condition;
@@ -80,6 +105,11 @@ export interface StepInstance<I = unknown, O = unknown> {
   readonly id: string;
   /** A typed ref to one output FIELD of this step, usable as a later step's input or in a condition. */
   ref<K extends keyof O>(field: K): Ref<O[K]>;
+  /** Condition: this step's BOOLEAN field is true (e.g. `ch.isTrue("changed")`). Field is keyof-checked. */
+  isTrue<K extends Extract<keyof O, string>>(field: O[K] extends boolean ? K : never): Condition;
+  /** Condition: this step's array/string field CONTAINS `needle`
+   *  (e.g. `ch.contains("files", "api/user.proto")`). Field is keyof-checked. */
+  contains<K extends Extract<keyof O, string>>(field: O[K] extends readonly unknown[] | string ? K : never, needle: string): Condition;
 }
 
 /** A callable step definition. Calling it with inputs yields a StepInstance. */
@@ -110,6 +140,10 @@ export function defineStep<I, O>(spec: {
       inputs: parsed,
       id,
       ref: <K extends keyof O>(field: K) => ({ [REF]: true, step: id, field: String(field) }) as Ref<O[K]>,
+      isTrue: (field: string) =>
+        ({ [COND]: true, kind: "equals", ref: { [REF]: true, step: id, field } as Ref<unknown>, value: true }) as Condition,
+      contains: (field: string, needle: string) =>
+        ({ [COND]: true, kind: "includes", ref: { [REF]: true, step: id, field } as Ref<unknown>, needle }) as Condition,
     };
     return inst;
   }) as StepDef<I, O>;

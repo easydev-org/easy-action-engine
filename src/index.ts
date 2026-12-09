@@ -9,7 +9,7 @@
 export { plan, Plan, PhaseBuilder, GuestBuilder } from "./plan.ts";
 export type { GuestSpec, Phase } from "./plan.ts";
 
-export { defineStep, equals, includes, not, isRef, collectRefs } from "./step.ts";
+export { defineStep, equals, includes, changed, not, isRef, collectRefs } from "./step.ts";
 export type { StepDef, StepInstance, Ref, Condition } from "./step.ts";
 
 export type { EffectDecl, Effect } from "./effects.ts";
@@ -39,6 +39,7 @@ export { use };
 export { validate, printPlan, execute } from "./engine.ts";
 export type { Backend, RunSummary, StepRun, Problem } from "./engine.ts";
 
+export { ciBranch, isCiBranch, sourceOf, currentBranch, CI_BRANCH_PREFIX } from "./conventions.ts";
 export { Registry, parseRef } from "./oci.ts";
 export type { Ref as OciRef } from "./oci.ts";
 export { OrchdBackend } from "./backend/orchd.ts";
