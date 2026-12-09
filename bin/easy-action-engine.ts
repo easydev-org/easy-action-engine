@@ -10,9 +10,8 @@
 
 import { pathToFileURL } from "node:url";
 import path from "node:path";
-import { validate, printPlan, execute } from "../src/engine.ts";
-import { OrchdBackend } from "../src/backend/orchd.ts";
-import { readTree } from "../src/upload.ts";
+import { validate, printPlan } from "../src/engine.ts";
+import { runIfOrchestrated } from "../src/run.ts";
 import type { Plan } from "../src/plan.ts";
 
 async function loadPlan(file: string): Promise<Plan> {
@@ -63,28 +62,9 @@ if (cmd === "run") {
       "locally, start orchd first (see ghactrl) or use `plan`/`check` which need no runner.");
     process.exit(2);
   }
-  // Ship the plan's folder (builder scripts, plugins, data) to each child so `sh` steps find their files.
   const planDir = path.dirname(path.resolve(file));
-  const upload = process.env.EAE_NO_UPLOAD ? undefined : await readTree(planDir);
-  const backend = new OrchdBackend({
-    control,
-    ...(process.env.EAE_RUNNER ? { spawnTarget: process.env.EAE_RUNNER } : {}),
-    ...(process.env.GITHUB_TOKEN ? { token: process.env.GITHUB_TOKEN } : {}),
-    ...(upload ? { upload } : {}),
-    reuse: process.env.EAE_REUSE === "1" || process.env.EAE_REUSE === "true",
-    debug: process.env.GHA_DEBUG === "1" || process.env.GHA_DEBUG === "true",
-  });
-  try {
-    const sum = await execute(p, backend, targets ? { targets } : {});
-    if (sum.effects.length) {
-      console.log("\neffects this run:");
-      for (const e of sum.effects) console.log(`  ${e.guest}/${e.phase}/${e.step}: ${e.effect}`);
-    }
-    console.log(sum.ok ? "\nok" : "\nFAILED");
-    process.exitCode = sum.ok ? 0 : 1;
-  } finally {
-    await backend.finishAll();
-  }
+  const ok = await runIfOrchestrated(p, { srcDir: planDir, ...(targets ? { targets } : {}) });
+  process.exitCode = ok ? 0 : 1;
 }
 
 console.error(`unknown command ${cmd}`);

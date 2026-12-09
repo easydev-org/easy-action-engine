@@ -59,6 +59,8 @@ export const assert = core.assert;
 export { use };
 
 export { validate, printPlan, execute } from "./engine.ts";
+export { runIfOrchestrated } from "./run.ts";
+export type { RunOptions } from "./run.ts";
 export type { Backend, RunSummary, StepRun, Problem } from "./engine.ts";
 
 export { ciBranch, isCiBranch, sourceOf, currentBranch, CI_BRANCH_PREFIX } from "./conventions.ts";

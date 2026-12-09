@@ -1,8 +1,12 @@
 // The easy-action-engine repo's own CI — a dogfood plan: lint/typecheck, then the full e2e suite on a
 // real runner (docker/buf/dotnet/java + a GITHUB_TOKEN for ghcr are present there), plus a packaged push.
-import { plan, core, node, oci, ghcr } from "easy-action-engine";
+//
+// Under .github/workflows/ci.yml the file is executed as `tsx ci.ts`; `runIfOrchestrated()` is the
+// equivalent of `ci.py`'s `main()` — it DRIVES the plan through orchd when GHA_CONTROL is set, and is a
+// no-op under `check`/`plan`/local (so importing this file during validation is safe).
+import { plan, core, ghcr, runIfOrchestrated } from "easy-action-engine";
 
-export default plan("easy-action-engine")
+const p = plan("easy-action-engine")
   .guest("checks", "ubuntu-26.04")
     .build()
       .step(core.checkout({ repo: "easydev-org/easy-action-engine", ref: "main" }))
@@ -23,3 +27,8 @@ export default plan("easy-action-engine")
   .preset("checks", ["checks"])
   .preset("e2e", ["e2e"])
   .preset("all", ["checks", "e2e"]);
+
+export default p;
+
+// Drive the plan when executed under the orchestrator (GHA_CONTROL set). No-op otherwise.
+await runIfOrchestrated(p);
