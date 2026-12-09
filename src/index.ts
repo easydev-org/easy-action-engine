@@ -48,7 +48,6 @@ export const k8s = { kubectl: builtin["k8s.kubectl"] };
 export const qemu = { install: builtin["qemu.install"], boot: builtin["qemu.boot"] };
 
 export const bash = { script: builtin["bash.script"] };
-export const pwsh = { script: builtin["pwsh.script"] };
 
 // ---- handful of flat aliases kept for readability at call sites ----
 export const sh = core.sh;

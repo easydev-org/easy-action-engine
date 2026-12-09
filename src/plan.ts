@@ -19,7 +19,7 @@ export type Phase = "build" | "smoke";
 
 export interface GuestSpec {
   name: string;
-  os: string; // runner label for this guest (default ubuntu-latest)
+  os: string; // runner label (ubuntu-26.04 or ubuntu-26.04-arm; default ubuntu-26.04)
   build: StepInstance[];
   smoke: StepInstance[];
   /** Run this task N times in PARALLEL (each on its own runner) — flakiness/matrix checks. */
@@ -67,7 +67,7 @@ export class PhaseBuilder {
     return this;
   }
 
-  guest(name: string, os = "ubuntu-latest"): GuestBuilder {
+  guest(name: string, os = "ubuntu-26.04"): GuestBuilder {
     return this._plan.guest(name, os);
   }
 
@@ -115,7 +115,7 @@ export class GuestBuilder {
     return pb;
   }
 
-  guest(name: string, os = "ubuntu-latest"): GuestBuilder {
+  guest(name: string, os = "ubuntu-26.04"): GuestBuilder {
     return this._plan.guest(name, os);
   }
 
@@ -133,11 +133,17 @@ export class Plan {
     this.name = name;
   }
 
-  guest(name: string, os = "ubuntu-latest"): GuestBuilder {
+  guest(name: string, os = "ubuntu-26.04"): GuestBuilder {
     if (this.guests.some((g) => g.name === name)) {
       throw new Error(`duplicate guest ${JSON.stringify(name)}`);
     }
     const g: GuestSpec = { name, os, build: [], smoke: [] };
+    // Build only for Linux (ubuntu-26.04 / ubuntu-26.04-arm). A non-Linux label would place steps that
+    // declare platforms:["linux"] onto an unsupported OS; reject it at plan build time.
+    const want = os.toLowerCase();
+    if (!(want.startsWith("ubuntu") || want.startsWith("linux"))) {
+      throw new Error(`guest ${JSON.stringify(name)}: only Linux runners are supported (got ${os}); steps are Linux-only`);
+    }
     this.guests.push(g);
     return new GuestBuilder(this, g);
   }

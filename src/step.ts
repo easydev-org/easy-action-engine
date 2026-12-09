@@ -10,6 +10,10 @@ import type { ZodType } from "zod";
 import type { Effect, EffectDecl } from "./effects.ts";
 import type { StepContext } from "./context.ts";
 
+/** The OS a step may run on. Most steps are Linux-only by design (bash/apt/docker/systemd…), so
+ *  `["linux"]` is the DEFAULT; a step opts into more only if it genuinely supports them. */
+export type Platform = "linux" | "macos" | "windows";
+
 // A Ref<T> is a typed placeholder for a value produced by an EARLIER step at runtime. The engine
 // resolves refs before running a step (and, from that dependency, orders steps). You get one with
 // `instance.ref("field")`.
@@ -120,6 +124,13 @@ export interface StepDef<I = unknown, O = unknown> {
   readonly outputsSchema: ZodType<O>;
   readonly effects?: (i: I) => EffectDecl[];
   readonly requires?: string[];
+  /** OSes this step can run on. Default ["linux"] — we build for Linux (ubuntu-26.04 / ubuntu-26.04-arm);
+   *  the engine/backend rejects a step whose guest OS is not in this list. */
+  readonly platforms?: Platform[];
+  /** This step mutates the HOST (apt-installs system packages, writes /usr, opens a public tunnel…).
+   *  Such a step must never run on a developer machine through the local test harness — only on an
+   *  EPHEMERAL CI runner. The harness auto-skips it unless GITHUB_ACTIONS=true. Not a manual opt-in. */
+  readonly hostMutation?: boolean;
   /** How many times to retry a failing run (default 0 = no retry). */
   readonly retries?: number;
   /** Per-run timeout in seconds (0/none = no engine cap; the runner/backend still bounds it). */
@@ -133,6 +144,8 @@ export function defineStep<I, O>(spec: {
   outputs: ZodType<O>;
   effects?: (i: I) => EffectDecl[];
   requires?: string[];
+  platforms?: Platform[];
+  hostMutation?: boolean;
   retries?: number;
   timeoutSec?: number;
   run: (ctx: StepContext, i: I) => Promise<O | { outputs: O; effects: Effect[] }>;
@@ -158,6 +171,8 @@ export function defineStep<I, O>(spec: {
   (def as { outputsSchema: ZodType<O> }).outputsSchema = spec.outputs;
   if (spec.effects) (def as { effects?: (i: I) => EffectDecl[] }).effects = spec.effects;
   if (spec.requires) (def as { requires?: string[] }).requires = spec.requires;
+  (def as { platforms: Platform[] }).platforms = spec.platforms ?? ["linux"];
+  if (spec.hostMutation) (def as { hostMutation?: boolean }).hostMutation = true;
   if (spec.retries) (def as { retries?: number }).retries = spec.retries;
   if (spec.timeoutSec) (def as { timeoutSec?: number }).timeoutSec = spec.timeoutSec;
   (def as { run: (ctx: StepContext, i: I) => Promise<unknown> }).run = spec.run;

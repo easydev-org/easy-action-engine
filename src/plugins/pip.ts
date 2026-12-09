@@ -23,7 +23,7 @@ export default defineStep({
     const idx = i.indexUrl ? `-i ${shq(i.indexUrl)}` : "";
     const up = i.upgrade ? "--upgrade" : "";
     const target = i.requirements ? `-r ${shq(i.requirements)}` : pkgs;
-    // prefer uv when available (fast); it may not be on windows runners, fall back to pip.
+    // prefer uv when available (fast); otherwise fall back to pip (the linux runner always has pip).
     const cmd =
       `${pre}(command -v uv >/dev/null 2>&1 && uv pip install --system ${target} 2>/dev/null) || ` +
       `${py} -m pip install --quiet --break-system-packages ${up} ${idx} ${target} || ` +

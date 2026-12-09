@@ -25,6 +25,16 @@ export interface Problem {
 
 const COND = Symbol.for("ghactrl.cond");
 
+/** The platform a guest's runner label implies. We only build for Linux (ubuntu-*), but the mapping
+ *  keeps the door open for a future macos/windows label without touching every step. */
+export function platformOf(label: string): "linux" | "macos" | "windows" | undefined {
+  const l = label.toLowerCase();
+  if (l.startsWith("ubuntu") || l.startsWith("linux")) return "linux";
+  if (l.startsWith("macos") || l.startsWith("darwin")) return "macos";
+  if (l.startsWith("windows") || l.startsWith("win")) return "windows";
+  return undefined;
+}
+
 function declsOf(s: StepInstance): EffectDecl[] {
   const fx = s.def.effects;
   if (!fx) return [];
@@ -38,6 +48,22 @@ function declsOf(s: StepInstance): EffectDecl[] {
 /** Static validation: effect conflicts (same oci tag / port / artifact / branch produced twice). */
 export function validate(p: Plan): Problem[] {
   const problems: Problem[] = [];
+  for (const g of p.guests) {
+    const plat = platformOf(g.os);
+    for (const phase of ["build", "smoke"] as Phase[]) {
+      for (const s of g[phase]) {
+        const w = s.def.platforms ?? ["linux"];
+        if (plat && !w.includes(plat)) {
+          problems.push({
+            guest: g.name,
+            phase,
+            step: s.type,
+            message: `step ${s.type} runs only on ${w.join("/")}, but task ${g.name} is ${g.os} (${plat})`,
+          });
+        }
+      }
+    }
+  }
   for (const g of p.guests) {
     for (const phase of ["build", "smoke"] as Phase[]) {
       const seen = new Map<string, string>();
@@ -267,8 +293,19 @@ export async function execute(p: Plan, backend: Backend, opts: { targets?: strin
     let guestOk = true;
     // A shallow clone with a distinct name so the backend gives THIS copy its own runner.
     const gc: GuestSpec = { ...g, name: gname };
+    const plat = platformOf(g.os);
     for (const phase of ["build", "smoke"] as Phase[]) {
       if (gc[phase].length === 0) continue;
+      // Fail fast: a step that declares only some platforms must not run on another OS task.
+      for (const s of gc[phase]) {
+        const w = s.def.platforms ?? ["linux"];
+        if (plat && !w.includes(plat)) {
+          guestOk = false;
+          rootLog.step(`task ${gname} ▸ ${phase} — step ${s.type} is ${w.join("/")}-only, task is ${g.os}`);
+          break;
+        }
+      }
+      if (!guestOk) break;
       rootLog.step(`task ${gname} ▸ ${phase}`);
       const stepLog = makeLogger("    ");
       for (const s of gc[phase]) {

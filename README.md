@@ -58,13 +58,15 @@ process/network — so it stays portable and, later, sandboxable.
 
 ## Built-in steps (namespaced)
 
-Every step is `<namespace>.<action>`; a user plugin picks any namespace and is loaded by file.
+Every step is `<namespace>.<action>`; a user plugin picks any namespace and is loaded by file. Each step
+declares the **platforms** it runs on (default `["linux"]` — we target `ubuntu-26.04` / `ubuntu-26.04-arm`;
+there is no Windows/macOS path).
 
 ```
 core.sh   core.file_write   core.checkout   core.download   core.assert   core.http   core.cache
 python.script   python.pip_install
 node.script   node.npm
-bash.script   pwsh.script
+bash.script
 go.build   rust.cargo   java.build   dotnet.build   android.gradle   k8s.kubectl
 docker.build   oci.push   oci.pull   ghcr.push   ghcr.pull
 proto.buf_generate   git.changed   git.commit   github.pr_open   github.release
@@ -72,19 +74,20 @@ service.start   service.tunnel
 qemu.install   qemu.boot
 ```
 
-## Tested like production
+## Tested on real runners, never on your machine
 
 Each built-in step has an **e2e test** (`test/*.test.ts`) that runs the *real* thing through the local
-backend — real shell, real filesystem, the native OCI client — not a mock:
+backend — real shell, real filesystem, the native OCI client — not a mock. The suite is run by CI on
+**ephemeral GitHub runners** (`ubuntu-26.04` and `ubuntu-26.04-arm`), which is the only place the
+Linux-only steps (apt, sudo, docker, public tunnel) are meant to run:
 
 ```sh
-npm test          # node --import tsx test/run-all.mjs
+node --import tsx test/run-all.mjs   # run by .github/workflows/ci.yml on ubuntu-26.04 / -arm
 ```
 
-A step whose tool is absent on the machine is **SKIP**ped, not failed, so the suite is green on a laptop
-and exercises everything (docker / buf / dotnet / java / ghcr / qemu / cloudflared) on a runner. Steps that
-mutate the machine or hit the public internet (qemu.install, service.tunnel) are opt-in:
-`EAE_E2E_SYSTEM=1 npm test`.
+A step whose tool is absent is **SKIP**ped. Steps that **mutate the host** (e.g. `qemu.install` apt-installs
+packages, `service.tunnel` opens a public tunnel) are marked `hostMutation` and the harness **auto-skips**
+them unless `GITHUB_ACTIONS=true` — so `npm test` on a laptop can never apt-upgrade your packages.
 
 ## Status
 

@@ -13,7 +13,7 @@ export default defineStep({
     port: z.number(), // local port to expose (http)
     proto: z.enum(["http", "https"]).default("http"),
     host: z.string().default("localhost"),
-    // Download cloudflared from GitHub releases when it is not on PATH (linux/mac; needs sudo for /usr/local/bin).
+    // Download cloudflared from GitHub releases when it is not on PATH (Linux; needs sudo for /usr/local/bin).
     install: z.boolean().default(true),
     bin: z.string().default("cloudflared"),
     name: z.string().optional(), // pid/log file stem, default eae-tunnel-<ts>
@@ -26,6 +26,8 @@ export default defineStep({
     log: z.string(),
   }),
   effects: (i) => [{ kind: "server.listen", port: i.port, proto: "http" as const }, { kind: "net.egress", host: "*.trycloudflare.com" }],
+  platforms: ["linux"],
+  hostMutation: true,
   async run(ctx, i) {
     const name = i.name ?? `eae-tunnel-${Date.now()}`;
     const pidFile = `${ctx.work}/${name}.pid`;
@@ -40,8 +42,7 @@ export default defineStep({
     if (have.code !== 0) {
       if (!i.install) throw new Error(`local runner lacks capability: cloudflared (step service.tunnel)`);
       const arch = ctx.runner.arch === "arm64" ? "arm64" : "amd64";
-      const os = ctx.runner.os === "macos" ? "darwin" : "linux";
-      const url = `https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-${os}-${arch}`;
+      const url = `https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-linux-${arch}`;
       ctx.log.line(`cloudflared not found; downloading ${url}`);
       const dl = await ctx.sh(
         `tmp=$(mktemp); curl -fsSL ${shq(url)} -o "$tmp" && chmod +x "$tmp" && ` +

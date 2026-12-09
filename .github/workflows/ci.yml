@@ -1,8 +1,9 @@
 name: ci
 
-# easy-action-engine's own CI: runs the repo's ci.ts (checks + e2e) through the gha-runner orchestrator.
-# A dedicated plain job ALSO runs the local e2e suite directly, so a step regression is caught even if
-# the orchestrator path breaks. Both share the same test/*.test.ts.
+# easy-action-engine's own CI. Tests are NOT run on a developer machine — every step is exercised on a
+# real, EPHEMERAL GitHub runner (ubuntu-26.04 and ubuntu-26.04-arm), which is exactly where the Linux-only
+# steps (apt install, sudo, docker, public tunnel) are meant to run. Host-mutating steps are auto-skipped
+# off a CI runner by the harness, so they can never touch a laptop's packages.
 on:
   push:
     branches-ignore: ['ci/**']
@@ -13,17 +14,32 @@ on:
       targets: { description: "all | checks | e2e", required: false, default: e2e }
 
 jobs:
-  # Fast, direct: typecheck + the local e2e suite (docker/buf/etc SKIP if absent on THIS runner).
-  unit:
-    runs-on: ubuntu-latest
-    timeout-minutes: 20
+  # Typecheck + the full e2e suite on x86_64 Linux.
+  e2e:
+    runs-on: ubuntu-26.04
+    timeout-minutes: 40
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with: { node-version: '22' }
       - run: npm ci
       - run: npx tsc --noEmit
-      - name: e2e steps (docker/buf/dotnet/java available on ubuntu-latest)
+      - name: e2e steps
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: node --import tsx test/run-all.mjs
+
+  # Same suite on arm64 Linux (the other runner we build for).
+  e2e-arm:
+    runs-on: ubuntu-26.04-arm
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: '22' }
+      - run: npm ci
+      - run: npx tsc --noEmit
+      - name: e2e steps (arm64)
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: node --import tsx test/run-all.mjs

@@ -27,7 +27,7 @@ interface Child {
 
 export interface OrchdOptions {
   control: string; // GHA_CONTROL, e.g. http://127.0.0.1:45433
-  spawnTarget?: string; // runner label for children (default ubuntu-latest)
+  spawnTarget?: string; // runner label for children (default ubuntu-26.04)
   upload?: Record<string, string | Uint8Array>; // files to put on each child before steps (repo dir, …)
   readyTimeoutSec?: number;
   token?: string; // GITHUB_TOKEN forwarded to steps (oci needs it)
@@ -47,7 +47,7 @@ export class OrchdBackend implements Backend {
 
   constructor(opts: OrchdOptions) {
     this.opts = {
-      spawnTarget: "ubuntu-latest",
+      spawnTarget: "ubuntu-26.04",
       readyTimeoutSec: 600,
       ...opts,
     };
@@ -175,7 +175,6 @@ export class OrchdBackend implements Backend {
         node: !!j.node,
         docker: !!j.docker,
         bash: !!j.bash,
-        pwsh: !!j.pwsh || !!j.powershell,
         kvm: j.kvm !== undefined ? !!j.kvm : true,
         oci: true,
         git: true,
@@ -190,11 +189,20 @@ export class OrchdBackend implements Backend {
     const need = new Set<string>();
     for (const s of guest[phase]) {
       for (const r of s.def.requires ?? []) need.add(r);
+      // Platform: a step declares its OSes (default linux); the child must be one of them.
+      const want = s.def.platforms ?? ["linux"];
+      if (!want.includes(facts.os as never)) {
+        need.add(`os:${want.join("|")}`);
+      }
       if (s.type === "docker") need.add("docker");
       if (s.type === "script" || s.type === "script") need.add("bash");
     }
     const missing: string[] = [];
     for (const r of need) {
+      if (r.startsWith("os:")) {
+        missing.push(`platform ${facts.os} not in ${r.slice(3)} (step runs ${r.slice(3)})`);
+        continue;
+      }
       const ok = (facts.caps as Record<string, boolean>)[r];
       if (ok === false) missing.push(r);
     }

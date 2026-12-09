@@ -68,6 +68,12 @@ export class LocalBackend implements Backend {
   }
 
   async runStep(guest: GuestSpec, phase: Phase, step: StepInstance, resolvedInputs: unknown, _ctx: StepContext): Promise<StepRun | void> {
+    // Platform gate: a step declares the OSes it supports (default linux). This host must be one.
+    const plat = this.facts.os;
+    const want = step.def.platforms ?? ["linux"];
+    if (!want.includes(plat as never)) {
+      throw new Error(`step ${step.type} runs only on ${want.join("/")}; this host is ${plat}`);
+    }
     // Capability gate, same as the orchd backend.
     const need = new Set<string>(step.def.requires ?? []);
     const missing = [...need].filter((r) => this.facts.caps[r] === false);

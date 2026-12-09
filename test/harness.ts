@@ -6,7 +6,6 @@ import { LocalBackend } from "../src/backend/local.ts";
 import type { StepDef, StepInstance } from "../src/step.ts";
 import type { GuestSpec } from "../src/plan.ts";
 import type { StepContext } from "../src/context.ts";
-
 export interface Result {
   status: "pass" | "fail" | "skip";
   ms: number;
@@ -15,26 +14,27 @@ export interface Result {
 }
 
 const backend = new LocalBackend();
-const guest: GuestSpec = { name: "e2e", os: "local", build: [], smoke: [] };
+const guest: GuestSpec = { name: "e2e", os: "linux", build: [], smoke: [] };
 
-/** Run a step definition with inputs; returns pass/fail/skip. Skips if a `requires` cap is absent. */
+/** Run a step definition with inputs; returns pass/fail/skip. Skips if a `requires` cap is absent or the
+ *  step does not support this host's platform. */
 export async function runStep(def: StepDef, inputs: unknown): Promise<Result> {
   const t0 = Date.now();
-  // capability gate: skip if the local machine lacks a declared tool.
-  const need: string[] = def.requires ?? [];
-  const facts = await (async () => {
-    // LocalBackend probes lazily; run a no-op to get facts via a dummy context.
-    return null;
-  })();
-  void facts;
+  // HOST-MUTATING steps (apt install, sudo, public tunnel) must NEVER run on a developer machine —
+  // only on an ephemeral CI runner. This is automatic (not an env opt-in): if we are not on GitHub
+  // Actions, refuse before touching the host. This is exactly the guard that should have stopped
+  // `qemu.install` from apt-upgrading a real laptop.
+  if (def.hostMutation && process.env.GITHUB_ACTIONS !== "true") {
+    return { status: "skip", ms: Date.now() - t0, error: `${def.type} mutates the host; only runs on a CI runner` };
+  }
   const inst = def(inputs as never) as StepInstance;
   try {
     const res = await backend.runStep(guest, "build", inst, inst.inputs, {} as StepContext);
     return { status: "pass", ms: Date.now() - t0, outputs: res?.outputs };
   } catch (e) {
     const msg = (e as Error).message;
-    // A missing local capability surfaces here as "local runner lacks capability" -> SKIP, not fail.
-    if (/lacks capability/.test(msg) || /not supported by LocalBackend/.test(msg)) {
+    // A missing local capability / platform surfaces here -> SKIP, not fail.
+    if (/lacks capability/.test(msg) || /not supported by LocalBackend/.test(msg) || /runs only on/.test(msg)) {
       return { status: "skip", ms: Date.now() - t0, error: msg };
     }
     return { status: "fail", ms: Date.now() - t0, error: msg };

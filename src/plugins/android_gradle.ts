@@ -1,4 +1,4 @@
-// Built-in plugin: Android app build via Gradle (Android SDK is preinstalled on ubuntu-latest).
+// Built-in plugin: Android app build via Gradle (Android SDK is preinstalled on the ubuntu-26.04 runner).
 import { z } from "../zod.ts";
 import { defineStep } from "../step.ts";
 

@@ -1,6 +1,7 @@
-// Script execution, split by LANGUAGE NAMESPACE (python.script / node.script / bash.script /
-// pwsh.script). Each is the same engine with the interpreter and extension FIXED by its namespace, so a
-// plan reads `python.script({ code })` and never passes a `lang`. Files with an explicit `file` run as-is.
+// Script execution, split by LANGUAGE NAMESPACE (python.script / node.script / bash.script). Each is
+// the same engine with the interpreter and extension FIXED by its namespace, so a plan reads
+// `python.script({ code })` and never passes a `lang`. Files with an explicit `file` run as-is.
+// (No pwsh: we build for Linux only.)
 import { z } from "../zod.ts";
 import { defineStep } from "../step.ts";
 
@@ -42,7 +43,6 @@ function makeScript(type: string, interp: string, ext: string) {
 export const pythonScript = makeScript("python.script", "python3", "py");
 export const nodeScript = makeScript("node.script", "node", "js");
 export const bashScript = makeScript("bash.script", "bash", "sh");
-export const pwshScript = makeScript("pwsh.script", "pwsh", "ps1");
 
 function shq(s: string): string {
   return /^[A-Za-z0-9_./:=@%+-]+$/.test(s) ? s : `'${s.replace(/'/g, `'\\''`)}'`;

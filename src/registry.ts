@@ -10,7 +10,7 @@ import path from "node:path";
 import type { StepDef } from "./step.ts";
 
 import shDef from "./plugins/sh.ts";
-import { pythonScript, nodeScript, bashScript, pwshScript } from "./plugins/script.ts";
+import { pythonScript, nodeScript, bashScript } from "./plugins/script.ts";
 import pushDef from "./plugins/oci_push.ts";
 import pullDef from "./plugins/oci_pull.ts";
 import bootDef from "./plugins/boot.ts";
@@ -46,7 +46,6 @@ export const builtin = {
   "python.script": pythonScript,
   "node.script": nodeScript,
   "bash.script": bashScript,
-  "pwsh.script": pwshScript,
   "core.file_write": fileWriteDef,
   "core.checkout": checkoutDef,
   "core.download": downloadDef,
