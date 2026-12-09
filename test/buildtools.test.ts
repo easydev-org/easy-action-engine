@@ -43,6 +43,8 @@ writeFileSync(join(pdir, "a.proto"), "syntax = \"proto3\";\npackage e2e;\nmessag
 const nop = join(pdir, "protoc-gen-noop");
 writeFileSync(nop, "#!/bin/sh\ncat >/dev/null\nexit 0\n");
 execSync(`chmod +x ${JSON.stringify(nop)}`);
+// buf resolves `local:` plugins from PATH, so prepend the temp dir.
+process.env.PATH = `${pdir}:${process.env.PATH ?? ""}`;
 await test("proto.buf_generate runs buf generate", proto.buf_generate, { dir: pdir, template: "buf.gen.yaml" }, (o: any) => {
   if (o?.code !== 0) throw new Error(`buf generate exit ${o?.code}`);
 });

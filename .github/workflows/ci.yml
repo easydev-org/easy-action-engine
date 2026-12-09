@@ -58,6 +58,7 @@ jobs:
       - name: e2e steps (arm64)
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          EAE_E2E_HEAVY: "0"   # arm job: skip the write-path + public-tunnel tests (x86 job covers them)
         run: node --import tsx test/run-all.mjs
 
   # Full: drive ci.ts through the orchestrator (proves the engine end-to-end on real child runners).
