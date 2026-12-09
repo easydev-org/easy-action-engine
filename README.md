@@ -147,10 +147,20 @@ A step whose tool is absent on the runner is **SKIP**ped. Steps that **mutate th
 
 ## Status
 
-Working today: `plan`/`check`/`run`, **32 built-in steps** (above), user plugins by file, **cross-repo step
+Working today: `plan`/`check`/`run`, **33 built-in steps** (above), user plugins by file, **cross-repo step
 reuse via `uses()`/`usesStep()`** (like `uses:`), typed `defineStep`, declared effects + conflict detection
 + platform/capability probing, dry-run, the orchd REST backend (real runners) and the local backend,
 artifact store, per-step e2e tests run on `ubuntu-26.04` + `ubuntu-26.04-arm`. `ci.ts` is this repo's own plan.
+
+**Resident runners.** `runLocal(plan)` runs a plan on the *current* runner (no children); `run.resident`
+is a foreground long-lived step (a console/agent/daemon, optionally publishing a port) — so a plain
+`runs-on:` workflow can be an eae plan too. `runPlan(plan,{local})` picks: drive children under orchd
+(`GHA_CONTROL`) or run here (`EAE_LOCAL=1`).
+
+**Concurrency + honesty.** Child runners are capped by `EAE_MAX_RUNNERS` (0 = unlimited) so a big plan
+drains in waves instead of stampeding the runner quota. A capability probe that *fails* (runner never
+ready / infra) fails the task — it is never silently skipped; and a run where every task was skipped is
+**not** green.
 
 Not exercised on hosted CI: `android.gradle` (deferred by request). `qemu.boot` boots a real kernel under
 KVM on the runner (it `chmod 666 /dev/kvm` first); everything else runs for real on real runners.
