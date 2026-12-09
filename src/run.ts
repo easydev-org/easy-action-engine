@@ -36,8 +36,28 @@ export async function runIfOrchestrated(plan: Plan, opts: RunOptions = {}): Prom
     return false;
   }
 
+  // Resolve targets: a name can be a guest OR a preset. "all"/empty = the `all` preset if it exists,
+  // else every guest. This makes `targets: all` run the curated set (e.g. checks+e2e), NOT the opt-in
+  // publish guest.
   const raw = opts.targets ? opts.targets.join(",") : (process.env.GHA_TARGETS ?? "");
-  const targets = raw && raw.trim() && raw.trim() !== "all" ? raw.split(",").map((s) => s.trim()).filter(Boolean) : undefined;
+  const names = raw && raw.trim() ? raw.split(",").map((s) => s.trim()).filter(Boolean) : [];
+  const resolveNames = (ns: string[]): string[] | undefined => {
+    if (!ns.length) return undefined;
+    const out = new Set<string>();
+    for (const n of ns) {
+      if (n === "all") {
+        const preset = plan.presets["all"];
+        if (preset) for (const g of preset) out.add(g);
+        else for (const g of plan.guests) out.add(g.name);
+      } else if (plan.presets[n]) {
+        for (const g of plan.presets[n]!) out.add(g);
+      } else {
+        out.add(n); // a guest name
+      }
+    }
+    return [...out];
+  };
+  const targets = resolveNames(names);
 
   const srcDir = path.resolve(opts.srcDir ?? process.env.EAE_SRC ?? process.cwd());
   const upload = process.env.EAE_NO_UPLOAD ? undefined : await readTree(srcDir);

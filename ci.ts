@@ -20,8 +20,12 @@ const p = plan("easy-action-engine")
       // Run every step's e2e test. On a runner docker/buf/dotnet/java/oci are all available.
       .step(core.sh({ run: "node --import tsx test/run-all.mjs" }))
 
-  .guest("publish", "ubuntu-26.04") // opt-in preset: build+push a packaged engine image
+  .guest("publish", "ubuntu-26.04") // opt-in preset: package + push the engine image
     .build()
+      .step(core.checkout({ repo: "easydev-org/easy-action-engine", ref: "main" }))
+      .step(core.sh({ run: "npm ci" }))
+      .step(core.sh({ run: "npm pack --pack-destination dist" })) // produces dist/easy-action-engine-*.tgz
+      .step(core.sh({ run: "mv dist/easy-action-engine-*.tgz dist/easy-action-engine.tgz" }))
       .step(ghcr.push({ src: "dist/easy-action-engine.tgz", image: "easydev-org/easy-action-engine", tag: "ci" }))
 
   .preset("checks", ["checks"])
