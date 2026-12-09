@@ -1,0 +1,11 @@
+name: kvmcheck
+on: workflow_dispatch
+jobs:
+  check:
+    runs-on: ubuntu-26.04
+    steps:
+      - run: |
+          echo "=== /dev/kvm ==="; ls -l /dev/kvm 2>&1 || echo "NO /dev/kvm"
+          echo "=== cpu virt flags ==="; grep -oE 'vmx|svm' /proc/cpuinfo | sort -u
+          echo "=== kvm module ==="; lsmod | grep kvm || echo "no kvm module"
+          echo "=== nested ==="; cat /sys/module/kvm_intel/parameters/nested 2>/dev/null || echo n/a
