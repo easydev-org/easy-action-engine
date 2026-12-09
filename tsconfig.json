@@ -11,7 +11,21 @@
     "allowImportingTsExtensions": true,
     "noEmit": true,
     "skipLibCheck": true,
-    "types": ["node"]
+    "types": [
+      "node"
+    ],
+    "baseUrl": ".",
+    "paths": {
+      "easy-action-engine": [
+        "./src/index.ts"
+      ],
+      "easy-action-engine/zod": [
+        "./src/zod.ts"
+      ]
+    }
   },
-  "include": ["src", "examples"]
+  "include": [
+    "src",
+    "examples"
+  ]
 }
