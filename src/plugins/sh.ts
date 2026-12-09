@@ -11,6 +11,9 @@ export default defineStep({
   }),
   outputs: z.object({ code: z.number(), stdout: z.string() }),
   effects: (i) => [{ kind: "opaque", note: `sh: ${i.run.slice(0, 80)}` }],
+  // bash exists on every GitHub runner (Linux/macOS natively; Windows via git-bash) — so a shell step can
+  // run on any of them. This is what lets a plan target windows-*/macos-* runners too.
+  platforms: ["linux", "macos", "windows"],
   async run(ctx, i) {
     ctx.log.step(i.run);
     if (ctx.dryRun) {

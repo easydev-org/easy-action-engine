@@ -5,7 +5,7 @@
 import { z } from "../zod.ts";
 import { defineStep } from "../step.ts";
 
-function makeScript(type: string, interp: string, ext: string) {
+function makeScript(type: string, interp: string, ext: string, platforms: import("../step.ts").Platform[] = ["linux"]) {
   return defineStep({
     type,
     inputs: z.object({
@@ -16,6 +16,7 @@ function makeScript(type: string, interp: string, ext: string) {
     }),
     outputs: z.object({ code: z.number(), stdout: z.string() }),
     effects: (i) => [{ kind: "opaque", note: `${type} ${i.file ?? "(inline)"}` }],
+    platforms,
     async run(ctx, i) {
       if (!i.code && !i.file) throw new Error(`${type} needs code or file`);
       ctx.log.step(`${interp} ${i.file ?? "<inline>"}`);
@@ -40,9 +41,9 @@ function makeScript(type: string, interp: string, ext: string) {
   });
 }
 
-export const pythonScript = makeScript("python.script", "python3", "py");
-export const nodeScript = makeScript("node.script", "node", "js");
-export const bashScript = makeScript("bash.script", "bash", "sh");
+export const pythonScript = makeScript("python.script", "python3", "py", ["linux", "macos", "windows"]);
+export const nodeScript = makeScript("node.script", "node", "js", ["linux", "macos", "windows"]);
+export const bashScript = makeScript("bash.script", "bash", "sh", ["linux", "macos", "windows"]);
 
 function shq(s: string): string {
   return /^[A-Za-z0-9_./:=@%+-]+$/.test(s) ? s : `'${s.replace(/'/g, `'\\''`)}'`;

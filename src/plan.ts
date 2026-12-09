@@ -153,12 +153,6 @@ export class Plan {
       throw new Error(`duplicate guest ${JSON.stringify(name)}`);
     }
     const g: GuestSpec = { name, os, build: [], smoke: [] };
-    // Build only for Linux (ubuntu-26.04 / ubuntu-26.04-arm). A non-Linux label would place steps that
-    // declare platforms:["linux"] onto an unsupported OS; reject it at plan build time.
-    const want = os.toLowerCase();
-    if (!(want.startsWith("ubuntu") || want.startsWith("linux"))) {
-      throw new Error(`guest ${JSON.stringify(name)}: only Linux runners are supported (got ${os}); steps are Linux-only`);
-    }
     this.guests.push(g);
     return new GuestBuilder(this, g);
   }
