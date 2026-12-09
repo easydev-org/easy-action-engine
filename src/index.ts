@@ -1,6 +1,6 @@
-// Public API of ghactrl-ci. A plan file does:
+// Public API of easy-action-engine. A plan file does:
 //
-//   import { plan, oci, boot, sh, use, defineStep } from "ghactrl-ci";
+//   import { plan, oci, boot, sh, use, defineStep } from "easy-action-engine";
 //   import deploy from "./steps/deploy.ts";        // a plugin: one file
 //
 // `oci.push(...)`, `boot(...)`, `sh(...)` are the BUILT-IN plugins; a user plugin is any other file

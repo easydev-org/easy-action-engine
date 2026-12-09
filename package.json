@@ -1,10 +1,10 @@
 {
-  "name": "ghactrl-ci",
+  "name": "easy-action-engine",
   "version": "0.0.1",
   "description": "Typed, plugin-first CI orchestration on top of ghactrl (Plan / Guest / Step, with declared side effects).",
   "type": "module",
   "bin": {
-    "ghactrl-ci": "bin/ghactrl-ci.ts"
+    "easy-action-engine": "bin/easy-action-engine.ts"
   },
   "exports": {
     ".": "./src/index.ts",
@@ -18,9 +18,9 @@
     "node": ">=22.6"
   },
   "scripts": {
-    "check": "tsx bin/ghactrl-ci.ts check",
-    "plan": "tsx bin/ghactrl-ci.ts plan",
-    "run": "tsx bin/ghactrl-ci.ts run",
+    "check": "tsx bin/easy-action-engine.ts check",
+    "plan": "tsx bin/easy-action-engine.ts plan",
+    "run": "tsx bin/easy-action-engine.ts run",
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {

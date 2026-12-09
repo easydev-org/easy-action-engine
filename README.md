@@ -1,4 +1,4 @@
-# ghactrl-ci
+# easy-action-engine
 
 Typed, **plugin-first** CI orchestration on top of [ghactrl](https://github.com/easydev-org/ghactrl).
 You write ONE `ci.ts`; the engine works out the DAG, the parallelism, and the runners.
@@ -16,7 +16,7 @@ You write ONE `ci.ts`; the engine works out the DAG, the parallelism, and the ru
 ## Write a plan — that's the whole file
 
 ```ts
-import { plan, oci, boot, sh } from "ghactrl-ci";
+import { plan, oci, boot, sh } from "easy-action-engine";
 import deploy from "./steps/deploy.ts";          // a plugin: one file
 
 export default plan("easy-vm")
@@ -38,8 +38,8 @@ No runners, no DAG edges, no shell plumbing — you list steps; the engine order
 
 ```ts
 // steps/deploy.ts
-import { defineStep } from "ghactrl-ci";
-import { z } from "ghactrl-ci/zod";
+import { defineStep } from "easy-action-engine";
+import { z } from "easy-action-engine/zod";
 
 export default defineStep({
   type: "deploy",
@@ -61,9 +61,9 @@ process/network — so it stays portable and, later, sandboxable.
 ## CLI
 
 ```sh
-npx tsx bin/ghactrl-ci.ts check ci.ts                 # static validation (type + effect conflicts)
-npx tsx bin/ghactrl-ci.ts plan  ci.ts                 # dry-run: print what WOULD run, no runners
-npx tsx bin/ghactrl-ci.ts run   ci.ts --targets=linux # execute (orchd REST backend — wiring next)
+npx tsx bin/easy-action-engine.ts check ci.ts                 # static validation (type + effect conflicts)
+npx tsx bin/easy-action-engine.ts plan  ci.ts                 # dry-run: print what WOULD run, no runners
+npx tsx bin/easy-action-engine.ts run   ci.ts --targets=linux # execute (orchd REST backend — wiring next)
 ```
 
 `check` and `plan` need no runner and no network.

@@ -1,9 +1,9 @@
 #!/usr/bin/env node
-// ghactrl-ci — the CLI that loads a plan file (ci.ts) and validates / prints / runs it.
+// easy-action-engine — the CLI that loads a plan file (ci.ts) and validates / prints / runs it.
 //
-//   ghactrl-ci check  ci.ts            static validation (effect conflicts, empty phases)
-//   ghactrl-ci plan   ci.ts            dry-run: print what WOULD run (no runners)
-//   ghactrl-ci run    ci.ts [--targets a,b]   execute (via orchd REST — wired next)
+//   easy-action-engine check  ci.ts            static validation (effect conflicts, empty phases)
+//   easy-action-engine plan   ci.ts            dry-run: print what WOULD run (no runners)
+//   easy-action-engine run    ci.ts [--targets a,b]   execute (via orchd REST — wired next)
 //
 // The plan file is `export default <Plan>`.
 
@@ -27,7 +27,7 @@ const targetsArg = rest.find((a) => a.startsWith("--targets="))?.split("=")[1];
 const targets = targetsArg ? targetsArg.split(",").map((s) => s.trim()) : undefined;
 
 if (!cmd || !file) {
-  console.error("usage: ghactrl-ci <check|plan|run> ci.ts [--targets=a,b]");
+  console.error("usage: easy-action-engine <check|plan|run> ci.ts [--targets=a,b]");
   process.exit(2);
 }
 
