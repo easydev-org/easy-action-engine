@@ -28,6 +28,7 @@ import npmDef from "./plugins/npm.ts";
 import releaseDef from "./plugins/release.ts";
 import cacheDef from "./plugins/cache.ts";
 import serviceDef from "./plugins/service.ts";
+import serviceTunnelDef from "./plugins/service_tunnel.ts";
 import httpDef from "./plugins/http.ts";
 import goBuildDef from "./plugins/go_build.ts";
 import rustCargoDef from "./plugins/rust_cargo.ts";
@@ -37,6 +38,7 @@ import javaBuildDef from "./plugins/java_build.ts";
 import dotnetBuildDef from "./plugins/dotnet_build.ts";
 import androidGradleDef from "./plugins/android_gradle.ts";
 import k8sKubectlDef from "./plugins/k8s_kubectl.ts";
+import qemuInstallDef from "./plugins/qemu_install.ts";
 
 /** Every built-in plugin, keyed by its namespaced `type`. */
 export const builtin = {
@@ -62,6 +64,7 @@ export const builtin = {
   "node.npm": npmDef,
   "github.release": releaseDef,
   "service.start": serviceDef,
+  "service.tunnel": serviceTunnelDef,
   "go.build": goBuildDef,
   "rust.cargo": rustCargoDef,
   "ghcr.push": ghcrPushDef,
@@ -70,6 +73,7 @@ export const builtin = {
   "dotnet.build": dotnetBuildDef,
   "android.gradle": androidGradleDef,
   "k8s.kubectl": k8sKubectlDef,
+  "qemu.install": qemuInstallDef,
   "qemu.boot": bootDef,
 } as const;
 

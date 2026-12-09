@@ -56,19 +56,48 @@ export default defineStep({
 A step only ever touches the **context** (`ctx.log / sh / fs / oci / artifact / secret`), never the raw
 process/network — so it stays portable and, later, sandboxable.
 
+## Built-in steps (namespaced)
+
+Every step is `<namespace>.<action>`; a user plugin picks any namespace and is loaded by file.
+
+```
+core.sh   core.file_write   core.checkout   core.download   core.assert   core.http   core.cache
+python.script   python.pip_install
+node.script   node.npm
+bash.script   pwsh.script
+go.build   rust.cargo   java.build   dotnet.build   android.gradle   k8s.kubectl
+docker.build   oci.push   oci.pull   ghcr.push   ghcr.pull
+proto.buf_generate   git.changed   git.commit   github.pr_open   github.release
+service.start   service.tunnel
+qemu.install   qemu.boot
+```
+
+## Tested like production
+
+Each built-in step has an **e2e test** (`test/*.test.ts`) that runs the *real* thing through the local
+backend — real shell, real filesystem, the native OCI client — not a mock:
+
+```sh
+npm test          # node --import tsx test/run-all.mjs
+```
+
+A step whose tool is absent on the machine is **SKIP**ped, not failed, so the suite is green on a laptop
+and exercises everything (docker / buf / dotnet / java / ghcr / qemu / cloudflared) on a runner. Steps that
+mutate the machine or hit the public internet (qemu.install, service.tunnel) are opt-in:
+`EAE_E2E_SYSTEM=1 npm test`.
+
+## Status
+
+Working today: `plan`/`check`/`run`, 33 built-in steps (above), user plugins by file, typed `defineStep`,
+declared effects + conflict detection + capability probing, dry-run, the orchd REST backend (real runners)
+and the local backend, per-step e2e tests. `ci.ts` is this repo's own plan.
+
 ## CLI
 
 ```sh
 npx tsx bin/easy-action-engine.ts check ci.ts                 # static validation (type + effect conflicts)
 npx tsx bin/easy-action-engine.ts plan  ci.ts                 # dry-run: print what WOULD run, no runners
-npx tsx bin/easy-action-engine.ts run   ci.ts --targets=linux # execute (orchd REST backend — wiring next)
+npx tsx bin/easy-action-engine.ts run   ci.ts --targets=linux # execute (orchd REST backend)
 ```
 
 `check` and `plan` need no runner and no network.
-
-## Status
-
-Skeleton, working today: `plan`/`check`, built-in plugins (`sh`, `oci.push`, `oci.pull`, `boot`),
-user plugins by file, typed `defineStep`, declared effects + conflict detection, `--plan` dry-run.
-Next: the orchd REST backend (real runners), effect-based cleanup, `requires` capability probing,
-and the `gha-runner` orchestrate workflow entry `ci.ts` (via `tsx`).

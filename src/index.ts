@@ -38,14 +38,14 @@ export const git = { changed: builtin["git.changed"], commit: builtin["git.commi
 export const python = { pip_install: builtin["python.pip_install"], script: builtin["python.script"] };
 export const node = { npm: builtin["node.npm"], script: builtin["node.script"] };
 export const github = { pr_open: builtin["github.pr_open"], release: builtin["github.release"] };
-export const service = { start: builtin["service.start"] };
+export const service = { start: builtin["service.start"], tunnel: builtin["service.tunnel"] };
 export const go = { build: builtin["go.build"] };
 export const rust = { cargo: builtin["rust.cargo"] };
 export const java = { build: builtin["java.build"] };
 export const dotnet = { build: builtin["dotnet.build"] };
 export const android = { gradle: builtin["android.gradle"] };
 export const k8s = { kubectl: builtin["k8s.kubectl"] };
-export const qemu = { boot: builtin["qemu.boot"] };
+export const qemu = { install: builtin["qemu.install"], boot: builtin["qemu.boot"] };
 
 export const bash = { script: builtin["bash.script"] };
 export const pwsh = { script: builtin["pwsh.script"] };
