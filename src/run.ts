@@ -7,6 +7,7 @@
 // Locally / under `check`/`plan`, GHA_CONTROL is absent, so this is a no-op and the module just exports.
 import { validate, execute } from "./engine.ts";
 import { OrchdBackend } from "./backend/orchd.ts";
+import { LocalBackend } from "./backend/local.ts";
 import type { Plan } from "./plan.ts";
 import { readTree } from "./upload.ts";
 import path from "node:path";
@@ -81,4 +82,58 @@ export async function runIfOrchestrated(plan: Plan, opts: RunOptions = {}): Prom
   } finally {
     await backend.finishAll();
   }
+}
+
+/**
+ * Run a plan ON THE CURRENT MACHINE (the runner the workflow itself runs on), not by spawning children.
+ * This is how a "resident" workflow works: `tsx ci.ts` on this runner executes the steps here in place —
+ * including a foreground step (e.g. `run.resident`) that stays alive and is driven externally. No orchd,
+ * no child runners. Use it for console/orch-fanout style workflows that ARE the runner.
+ */
+export async function runLocal(plan: Plan, opts: { targets?: string[]; log?: import("./log.ts").StepLogger } = {}): Promise<boolean> {
+  const problems = validate(plan);
+  if (problems.length) {
+    for (const p of problems) console.error(`✗ ${p.guest}/${p.phase}/${p.step}: ${p.message}`);
+    process.exitCode = 1;
+    return false;
+  }
+  const raw = opts.targets ? opts.targets.join(",") : (process.env.GHA_TARGETS ?? "");
+  const names = raw && raw.trim() ? raw.split(",").map((s) => s.trim()).filter(Boolean) : [];
+  const resolved = resolveTargets(plan, names);
+  const backend = new LocalBackend(process.env.GITHUB_TOKEN ? { token: process.env.GITHUB_TOKEN } : {});
+  const sum = await execute(plan, backend, resolved ? { targets: resolved } : {});
+  if (sum.effects.length) {
+    console.log("\neffects this run:");
+    for (const e of sum.effects) console.log(`  ${e.guest}/${e.phase}/${e.step}: ${e.effect}`);
+  }
+  console.log(sum.ok ? "\nok" : "\nFAILED");
+  if (!sum.ok) process.exitCode = 1;
+  return sum.ok;
+}
+
+/** Resolve a list of target names (guest OR preset; "all" = the `all` preset if present, else every guest). */
+function resolveTargets(plan: Plan, names: string[]): string[] | undefined {
+  if (!names.length) return undefined;
+  const out = new Set<string>();
+  for (const n of names) {
+    if (n === "all") {
+      const preset = plan.presets["all"];
+      if (preset) for (const g of preset) out.add(g);
+      else for (const g of plan.guests) out.add(g.name);
+    } else if (plan.presets[n]) for (const g of plan.presets[n]!) out.add(g);
+    else out.add(n);
+  }
+  return [...out];
+}
+
+/**
+ * Run a plan where it is EXECUTED: if GHA_CONTROL is set we are a child-driving orchestrator (runIfOrchestrated
+ * semantics); otherwise we run ON THIS RUNNER (runLocal). This is the one entry a `ci.ts` needs: under
+ * gha-runner orchestrate it drives children; under a plain `runs-on:` workflow it runs here. No-op under
+ * check/plan (neither env is set — we still avoid running when only importing).
+ */
+export async function runPlan(plan: Plan, opts: RunOptions & { local?: boolean } = {}): Promise<boolean | undefined> {
+  if (opts.control ?? process.env.GHA_CONTROL) return runIfOrchestrated(plan, opts);
+  if (opts.local || process.env.EAE_LOCAL === "1") return runLocal(plan, opts);
+  return undefined; // imported for check/plan only
 }

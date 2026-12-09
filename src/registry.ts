@@ -40,6 +40,7 @@ import dotnetBuildDef from "./plugins/dotnet_build.ts";
 import androidGradleDef from "./plugins/android_gradle.ts";
 import k8sKubectlDef from "./plugins/k8s_kubectl.ts";
 import qemuInstallDef from "./plugins/qemu_install.ts";
+import residentDef from "./plugins/resident.ts";
 
 /** Every built-in plugin, keyed by its namespaced `type`. */
 export const builtin = {
@@ -75,6 +76,7 @@ export const builtin = {
   "android.gradle": androidGradleDef,
   "k8s.kubectl": k8sKubectlDef,
   "qemu.install": qemuInstallDef,
+  "run.resident": residentDef,
   "qemu.boot": bootDef,
 } as const;
 

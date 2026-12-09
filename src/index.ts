@@ -51,6 +51,7 @@ export const dotnet = { build: builtin["dotnet.build"] };
 export const android = { gradle: builtin["android.gradle"] };
 export const k8s = { kubectl: builtin["k8s.kubectl"] };
 export const qemu = { install: builtin["qemu.install"], boot: builtin["qemu.boot"] };
+export const run = { resident: builtin["run.resident"] };
 
 export const bash = { script: builtin["bash.script"] };
 
@@ -66,7 +67,7 @@ export { uses, usesStep, useFile, parseUse } from "./uses.ts";
 export type { UseRef } from "./uses.ts";
 
 export { validate, printPlan, execute } from "./engine.ts";
-export { runIfOrchestrated } from "./run.ts";
+export { runIfOrchestrated, runLocal, runPlan } from "./run.ts";
 export type { RunOptions } from "./run.ts";
 export type { Backend, RunSummary, StepRun, Problem } from "./engine.ts";
 
