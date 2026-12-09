@@ -30,6 +30,9 @@ export interface GuestSpec {
    *  another guest's step output (e.g. a `git.changed` result); the engine then orders this guest
    *  AFTER the producer. A false condition skips the entire task (no runner is spent on it). */
   when?: Condition;
+  /** Explicit task-level dependencies: run THIS guest only after these named guests finish (DAG ordering
+   *  independent of Refs). A false/failed dependency skips this guest (no runner). */
+  after?: string[];
 }
 
 // Phase builder: inside a guest's `build` or `smoke`. `.step()` adds a step (chainable); `.smoke()`
@@ -67,6 +70,12 @@ export class PhaseBuilder {
     return this;
   }
 
+  /** Run this task only after these named tasks finish (explicit DAG edge, not via a Ref). */
+  after(...tasks: string[]): this {
+    this._guest.after = [...(this._guest.after ?? []), ...tasks];
+    return this;
+  }
+
   guest(name: string, os = "ubuntu-26.04"): GuestBuilder {
     return this._plan.guest(name, os);
   }
@@ -94,6 +103,12 @@ export class GuestBuilder {
   /** Run this task N times in parallel (each its own runner). `ok` requires ALL copies. */
   repeat(n: number): this {
     this._guest.repeat = Math.max(1, Math.floor(n));
+    return this;
+  }
+
+  /** Run THIS task only after these named tasks finish (explicit DAG edge, independent of Refs). */
+  after(...tasks: string[]): this {
+    this._guest.after = [...(this._guest.after ?? []), ...tasks];
     return this;
   }
 

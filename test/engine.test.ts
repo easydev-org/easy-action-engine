@@ -78,6 +78,43 @@ async function main() {
   if (!ran.includes("needKvm")) fail("needKvm step should run when kvm is present");
   process.stdout.write(`PASS  kvm present -> task runs (ran: ${ran.join(",")})\n`);
 
+  // 3) .after() explicit dependency: child runs only after parent; a FAILED parent skips the child.
+  {
+    const order: string[] = [];
+    const mk = (type: string, willFail = false) =>
+      defineStep({
+        type, inputs: z.object({}), outputs: z.object({ ok: z.boolean() }), effects: () => [],
+        async run() {
+          order.push(type);
+          if (willFail) throw new Error("boom");
+          return { ok: true };
+        },
+      });
+    const good = mk("t.good");
+    const bad = mk("t.bad", true);
+    const child = mk("t.child");
+    // child after a FAILED parent -> child is skipped, run fails (parent failed), child never runs.
+    const p2 = plan("after");
+    p2.guest("parent", "ubuntu-26.04").build().step(bad({}));
+    p2.guest("kid", "ubuntu-26.04").after("parent").build().step(child({}));
+    const s3 = await execute(p2, new FakeBackend({ bash: true }));
+    if (s3.ok) fail("failed parent should make the run fail");
+    if (order.includes("t.child")) fail("child must NOT run when its `after` parent failed");
+    if (!s3.skippedTasks.includes("kid")) fail(`kid should be skipped, got ${JSON.stringify(s3.skippedTasks)}`);
+    process.stdout.write(`PASS  .after(): failed parent -> child skipped (skipped: ${s3.skippedTasks.join(",")})\n`);
+
+    // child after a SUCCESSFUL parent -> ordered, child runs.
+    order.length = 0;
+    const p3 = plan("after-ok");
+    p3.guest("parent", "ubuntu-26.04").build().step(good({}));
+    p3.guest("kid", "ubuntu-26.04").after("parent").build().step(child({}));
+    const s4 = await execute(p3, new FakeBackend({ bash: true }));
+    if (!s4.ok) fail("after-ok should succeed");
+    if (order.indexOf("t.good") > order.indexOf("t.child")) fail(`parent must run before child, got ${order.join(",")}`);
+    if (!order.includes("t.child")) fail("child should run after a successful parent");
+    process.stdout.write(`PASS  .after(): successful parent -> child runs in order (${order.join(",")})\n`);
+  }
+
   process.exit(failed ? 1 : 0);
 }
 

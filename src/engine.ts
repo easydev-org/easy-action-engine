@@ -48,7 +48,12 @@ function declsOf(s: StepInstance): EffectDecl[] {
 /** Static validation: effect conflicts (same oci tag / port / artifact / branch produced twice). */
 export function validate(p: Plan): Problem[] {
   const problems: Problem[] = [];
+  const names = new Set(p.guests.map((g) => g.name));
   for (const g of p.guests) {
+    // `after` must reference existing tasks (a typo would silently drop an edge).
+    for (const a of g.after ?? []) {
+      if (!names.has(a)) problems.push({ guest: g.name, phase: "build", step: "(after)", message: `after refers to unknown task ${JSON.stringify(a)}` });
+    }
     const plat = platformOf(g.os);
     for (const phase of ["build", "smoke"] as Phase[]) {
       for (const s of g[phase]) {
@@ -109,6 +114,7 @@ export function printPlan(p: Plan, out = process.stdout): void {
     const extra: string[] = [];
     if (g.repeat && g.repeat > 1) extra.push(`x${g.repeat}`);
     if (g.download?.length) extra.push(`↓${g.download.join(",")}`);
+    if (g.after?.length) extra.push(`after ${g.after.join(",")}`);
     out.write(`  task ${g.name}  (${g.os})${extra.length ? " " + extra.join(" ") : ""}${condLabel(g.when)}\n`);
     for (const phase of ["build", "smoke"] as Phase[]) {
       if (g[phase].length === 0) continue;
@@ -258,7 +264,8 @@ function guestOfStep(guests: GuestSpec[], stepId: string): string | undefined {
   return undefined;
 }
 
-/** Cross-task deps: any task whose step it references (in inputs, or in its task `when`). */
+/** Cross-task deps: any task whose step it references (in inputs, or in its task `when`), plus explicit
+ *  `after(...)` edges. */
 function guestDeps(g: GuestSpec, guests: GuestSpec[]): Set<string> {
   const refIds = new Set<string>();
   for (const phase of ["build", "smoke"] as Phase[]) {
@@ -270,6 +277,11 @@ function guestDeps(g: GuestSpec, guests: GuestSpec[]): Set<string> {
     const owner = guestOfStep(guests, id);
     if (owner && owner !== g.name) deps.add(owner);
   }
+  for (const a of g.after ?? []) if (a !== g.name) deps.add(a);
+  // Only keep deps that are actually IN this run (a smoke-only preset selects only `X-smoke`, not
+  // `X-prepare`; the prepare is assumed already done, so it must not block or be awaited).
+  const present = new Set(guests.map((x) => x.name));
+  for (const d of [...deps]) if (!present.has(d)) deps.delete(d);
   return deps;
 }
 
@@ -391,6 +403,15 @@ export async function execute(p: Plan, backend: Backend, opts: { targets?: strin
       const g = byName.get(name)!;
       if ([...guestDeps(g, guests)].every((d) => done.has(d))) {
         pending.delete(name);
+        // Skip if an explicit `after` dependency finished but did NOT succeed (mirrors `needs` semantics:
+        // a failed prerequisite skips the dependent task instead of running it).
+        const failedDep = (g.after ?? []).some((d) => done.get(d) === false);
+        if (failedDep) {
+          rootLog.step(`task ${g.name} — skipped: a dependency (${(g.after ?? []).filter((d) => done.get(d) === false).join(", ")}) failed`);
+          skippedTasks.push(g.name);
+          done.set(g.name, false);
+          continue;
+        }
         const copies = Math.max(1, g.repeat ?? 1);
         if (copies === 1) {
           running.set(name, runGuest(g).finally(() => running.delete(name)));
