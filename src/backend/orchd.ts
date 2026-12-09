@@ -287,7 +287,7 @@ export class OrchdBackend implements Backend {
             log.done(`pulled (${human(res.bytes)})`);
             return { ref, path: dst, bytes: res.bytes };
           } finally {
-            await rmQuiet(dir);
+            await rmQuiet(dir, { recursive: true, force: true });
           }
         },
       },
