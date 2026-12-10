@@ -124,16 +124,32 @@ export class OrchdBackend implements Backend {
   }
 
   private async put(jobname: string, files: Record<string, string | Uint8Array>): Promise<void> {
-    const enc: Record<string, string> = {};
+    // Batch like the Python SDK: a whole source tree as ONE giant /put straddles the relay's write and
+    // times out ('context deadline exceeded' over an external relay). Send in bounded batches.
+    const MAX_BYTES = 3 << 20; // ~3 MiB of base64 per request
+    const MAX_FILES = 150;
+    let pending: Record<string, string> = {};
+    let pendingBytes = 0;
+    const flush = async () => {
+      if (!Object.keys(pending).length) return;
+      const r = await fetch(this.url("/put", { jobname }), {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ files: pending }),
+      });
+      if (!r.ok) throw new Error(`put ${jobname}: HTTP ${r.status} ${await r.text()}`);
+      pending = {};
+      pendingBytes = 0;
+    };
     for (const [p, d] of Object.entries(files)) {
-      enc[p] = typeof d === "string" ? Buffer.from(d).toString("base64") : Buffer.from(d).toString("base64");
+      const b64 = Buffer.from(d as never).toString("base64");
+      if (Object.keys(pending).length && (pendingBytes + b64.length > MAX_BYTES || Object.keys(pending).length >= MAX_FILES)) {
+        await flush();
+      }
+      pending[p] = b64;
+      pendingBytes += b64.length;
     }
-    const r = await fetch(this.url("/put", { jobname }), {
-      method: "POST",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify({ files: enc }),
-    });
-    if (!r.ok) throw new Error(`put ${jobname}: HTTP ${r.status} ${await r.text()}`);
+    await flush();
   }
 
   private async run(jobname: string, body: Record<string, unknown>): Promise<{ ok: boolean; exit: number; output: string[]; error?: string }> {
