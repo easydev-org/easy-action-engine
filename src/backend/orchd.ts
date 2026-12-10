@@ -119,8 +119,18 @@ export class OrchdBackend implements Backend {
   }
 
   private async waitReady(jobname: string): Promise<void> {
-    const r = await fetch(this.url("/wait", { jobname, timeout: String(this.opts.readyTimeoutSec) }), { method: "POST" });
-    if (!r.ok) throw new Error(`wait ${jobname}: HTTP ${r.status} ${await r.text()}`);
+    // orchd's /wait returns early (observed ~300s cap in the pinned daemon). Keep re-issuing /wait until
+    // our own readyTimeoutSec budget is spent, so slow/queued hosted labels (Windows) still get a chance.
+    const deadline = Date.now() + this.opts.readyTimeoutSec * 1000;
+    let last = "";
+    for (;;) {
+      const remaining = Math.max(30, Math.round((deadline - Date.now()) / 1000));
+      const r = await fetch(this.url("/wait", { jobname, timeout: String(remaining) }), { method: "POST" });
+      if (r.ok) return;
+      last = `HTTP ${r.status} ${await r.text()}`;
+      if (Date.now() >= deadline) throw new Error(`wait ${jobname}: ${last}`);
+      await new Promise((res) => setTimeout(res, 2000));
+    }
   }
 
   private async put(jobname: string, files: Record<string, string | Uint8Array>): Promise<void> {
