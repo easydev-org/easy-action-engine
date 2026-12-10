@@ -64,6 +64,9 @@ export async function runIfOrchestrated(plan: Plan, opts: RunOptions = {}): Prom
   const upload = process.env.EAE_NO_UPLOAD ? undefined : await readTree(srcDir);
   const backend = new OrchdBackend({
     control,
+    // How long to wait for a child runner to connect. Slow/queued hosted labels (Windows, new Apple) can
+    // take >5 min; default 20 min, override with EAE_READY_SEC.
+    readyTimeoutSec: Number(process.env.EAE_READY_SEC || "") || 1200,
     ...(opts.runner || process.env.EAE_RUNNER ? { spawnTarget: opts.runner ?? process.env.EAE_RUNNER! } : {}),
     ...(process.env.GITHUB_TOKEN ? { token: process.env.GITHUB_TOKEN } : {}),
     ...(upload ? { upload } : {}),
